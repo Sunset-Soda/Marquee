@@ -1489,6 +1489,12 @@ class YoutubeQualityTests(unittest.TestCase):
     LV = [{"res": 360, "size": 20_000_000}, {"res": 480, "size": 40_000_000},
           {"res": 720, "size": 90_000_000}, {"res": 1080, "size": 200_000_000}]
 
+    def setUp(self):                                     # the saved files in these tests are filler bytes, not real videos
+        from unittest import mock
+        patch = mock.patch.object(youtube, "mp4_whole", return_value=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_fixed(self):
         self.assertEqual(youtube.choose_level("720", self.LV), 720)
         self.assertEqual(youtube.choose_level("1080", self.LV[:2]), 480)
