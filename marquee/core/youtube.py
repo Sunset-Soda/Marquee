@@ -1137,6 +1137,7 @@ class Store:
         self.fast = True                             # start at 360p at once and upgrade in the background
         self.caption_lang = ""                       # the caption language last chosen ("en"), picked again on the next video that has it
         self.positions: dict[str, dict] = {}        # video id -> {pos, dur, t}: where you stopped watching
+        self.lists: list[dict] = []                  # your own playlists: {id, title, videos: [{id, title, channel, channelId, thumb, dur}]}
         try:
             d = json.loads(self._file.read_text())
             self.positions = {k: v for k, v in (d.get("positions") or {}).items() if isinstance(v, dict) and v.get("pos")}
@@ -1148,6 +1149,9 @@ class Store:
             self.cache = d.get("cache", "3") if d.get("cache", "3") in ("1", "3", "10", "exit") else "3"
             self.subs = [s for s in d.get("subs", []) if s.get("id")]
             self.history = [h for h in d.get("history", []) if h.get("id")]
+            self.lists = [{"id": str(x["id"]), "title": str(x.get("title") or "Playlist"),
+                           "videos": [v for v in (x.get("videos") or []) if isinstance(v, dict) and v.get("id")]}
+                          for x in d.get("lists", []) if isinstance(x, dict) and x.get("id")]
             self.browser = d.get("browser", "") if d.get("browser", "") in BROWSERS else ""
         except (OSError, ValueError):
             pass
@@ -1157,7 +1161,7 @@ class Store:
             self._file.parent.mkdir(parents=True, exist_ok=True)
             self._file.write_text(json.dumps({"subs": self.subs, "history": self.history, "browser": self.browser,
                                                       "quality": self.quality, "speed": self.speed, "fast": self.fast, "cache": self.cache, "list_mode": self.list_mode,
-                                                      "positions": self.positions, "caption_lang": self.caption_lang}, indent=1))
+                                                      "positions": self.positions, "caption_lang": self.caption_lang, "lists": self.lists}, indent=1))
         except OSError:
             pass
 
@@ -1173,6 +1177,66 @@ class Store:
     def unsubscribe(self, cid: str) -> None:
         self.subs = [s for s in self.subs if s["id"] != cid]
         self.save()
+
+    # ---- your own playlists ----
+    LIST_KEYS = ("id", "title", "channel", "channelId", "thumb", "dur")
+
+    def list_by_id(self, lid: str) -> dict | None:
+        return next((x for x in self.lists if x["id"] == lid), None)
+
+    def create_list(self, title: str) -> str:
+        """A new empty playlist; returns its id. A blank name becomes "New Playlist"; a name already used gets a number."""
+        base = (title or "").strip() or "New Playlist"
+        names = {x["title"].lower() for x in self.lists}
+        name, n = base, 2
+        while name.lower() in names:
+            name, n = f"{base} {n}", n + 1
+        lid = "L" + format(int(time.time() * 1000), "x") + format(len(self.lists), "x")
+        self.lists.append({"id": lid, "title": name, "videos": []})
+        self.save()
+        return lid
+
+    def rename_list(self, lid: str, title: str) -> None:
+        x = self.list_by_id(lid)
+        if x and (title or "").strip():
+            x["title"] = title.strip()
+            self.save()
+
+    def delete_list(self, lid: str) -> None:
+        self.lists = [x for x in self.lists if x["id"] != lid]
+        self.save()
+
+    def add_to_list(self, lid: str, video: dict) -> bool:
+        """Add a video to the end of a playlist. False if it is not there to add to, or already in it."""
+        x = self.list_by_id(lid)
+        if not x or not video.get("id") or any(v["id"] == video["id"] for v in x["videos"]):
+            return False
+        row = {k: video.get(k, "") for k in self.LIST_KEYS}
+        row["dur"] = float(video.get("dur") or 0)
+        x["videos"].append(row)
+        self.save()
+        return True
+
+    def remove_from_list(self, lid: str, vid: str) -> None:
+        x = self.list_by_id(lid)
+        if x:
+            x["videos"] = [v for v in x["videos"] if v["id"] != vid]
+            self.save()
+
+    def move_in_list(self, lid: str, vid: str, delta: int) -> None:
+        x = self.list_by_id(lid)
+        if not x:
+            return
+        vs = x["videos"]
+        i = next((k for k, v in enumerate(vs) if v["id"] == vid), -1)
+        j = i + delta
+        if i < 0 or not 0 <= j < len(vs):
+            return
+        vs[i], vs[j] = vs[j], vs[i]
+        self.save()
+
+    def lists_with(self, vid: str) -> list[str]:
+        return [x["id"] for x in self.lists if any(v["id"] == vid for v in x["videos"])]
 
     def watched(self, video: dict, now: float | None = None) -> None:
         row = {k: video.get(k, "") for k in ("id", "title", "channel", "channelId", "thumb", "dur")}

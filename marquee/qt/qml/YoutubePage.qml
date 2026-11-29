@@ -13,7 +13,7 @@ Kirigami.Page {
     property int searchMode: 0                   // 0 videos, 1 channels, 2 live now, 3 playlists
     readonly property bool searchChannels: searchMode === 1
     readonly property bool listMode: youtube.listMode      // Subscriptions and Recommended as a list instead of a grid (remembered)
-    property string tab: "subs"                  // subs | recs | history | search
+    property string tab: "subs"                  // subs | recs | history | mine | search
     readonly property bool inChannel: !!youtube.channel.id
     readonly property bool playlistOpen: !inChannel && !!youtube.playlist.id
     onInChannelChanged: chanTabs.currentIndex = 0
@@ -267,13 +267,33 @@ Kirigami.Page {
 
     // one playlist opened: its videos, with Play All
     component PlaylistPane: ColumnLayout {
+        id: pp
         property string backText: "Back"
+        readonly property bool mine: (youtube.playlist.id || "").indexOf("my:") === 0
         spacing: 0
         RowLayout {
             Layout.fillWidth: true
             Layout.margins: Kirigami.Units.largeSpacing
             QQC2.ToolButton { icon.name: "go-previous"; text: backText; onClicked: youtube.closePlaylist() }
             Kirigami.Heading { Layout.fillWidth: true; level: 2; text: youtube.playlist.title || ""; elide: Text.ElideRight }
+            QQC2.ToolButton {
+                visible: pp.mine
+                icon.name: "edit-rename"
+                display: QQC2.AbstractButton.IconOnly
+                text: "Rename"
+                onClicked: { renameName.text = youtube.playlist.title || ""; renameDialog.open() }
+                QQC2.ToolTip.text: "Rename this playlist"
+                QQC2.ToolTip.visible: hovered
+            }
+            QQC2.ToolButton {
+                visible: pp.mine
+                icon.name: "edit-delete"
+                display: QQC2.AbstractButton.IconOnly
+                text: "Delete"
+                onClicked: deleteDialog.open()
+                QQC2.ToolTip.text: "Delete this playlist"
+                QQC2.ToolTip.visible: hovered
+            }
             QQC2.Button {
                 icon.name: "media-playback-start"
                 text: "Play All"
@@ -288,8 +308,8 @@ Kirigami.Page {
             list: true
             model: youtube.playlist.videos || []
             busy: youtube.busyPlaylist
-            emptyTitle: youtube.error !== "" ? "Couldn’t load this playlist" : "No videos"
-            emptyText: youtube.error
+            emptyTitle: pp.mine ? "This playlist is empty" : (youtube.error !== "" ? "Couldn’t load this playlist" : "No videos")
+            emptyText: pp.mine ? "Right-click any video and choose Add to Playlist." : youtube.error
             onMenu: (item, v) => videoMenu.openFor(v)
         }
     }
@@ -322,7 +342,7 @@ Kirigami.Page {
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: page.playlistOpen
-            backText: "Results"
+            backText: page.tab === "mine" ? "My Playlists" : "Results"
         }
 
         // ---- tabs (hidden while a channel is open)
@@ -330,10 +350,11 @@ Kirigami.Page {
             id: tabs
             Layout.fillWidth: true
             visible: !page.inChannel && !page.playlistOpen
-            currentIndex: ["subs", "recs", "history", "search"].indexOf(page.tab)
+            currentIndex: ["subs", "recs", "history", "mine", "search"].indexOf(page.tab)
             QQC2.TabButton { text: "Subscriptions"; onClicked: page.tab = "subs" }
             QQC2.TabButton { text: "Recommended"; visible: youtube.browser !== ""; width: visible ? implicitWidth : 0; onClicked: { page.tab = "recs"; if (youtube.recommended.length === 0) youtube.refreshRecommended() } }
             QQC2.TabButton { text: "History"; onClicked: page.tab = "history" }
+            QQC2.TabButton { text: "My Playlists"; onClicked: page.tab = "mine" }
             QQC2.TabButton { text: "Search"; onClicked: page.tab = "search" }
         }
 
@@ -386,7 +407,7 @@ Kirigami.Page {
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: !page.inChannel && !page.playlistOpen
-            currentIndex: ["subs", "recs", "history", "search"].indexOf(page.tab)
+            currentIndex: ["subs", "recs", "history", "mine", "search"].indexOf(page.tab)
 
             // subscriptions: the latest videos from the channels you follow
             ColumnLayout {
@@ -427,6 +448,62 @@ Kirigami.Page {
                     emptyTitle: "Nothing watched yet"
                     emptyText: "Videos you play show up here. History stays on this computer."
                     onMenu: (item, v) => videoMenu.openFor(v)
+                }
+            }
+            // my playlists: the ones you made here
+            ColumnLayout {
+                spacing: 0
+                RowLayout {
+                    Layout.margins: Kirigami.Units.largeSpacing
+                    QQC2.Label { Layout.fillWidth: true; text: youtube.myLists.length + (youtube.myLists.length === 1 ? " playlist" : " playlists"); opacity: 0.7 }
+                    QQC2.Button { text: "New Playlist"; icon.name: "list-add"; highlighted: true; onClicked: { newListName.text = ""; newListDialog.open() } }
+                }
+                GridView {
+                    id: mineGrid
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    model: youtube.myLists
+                    readonly property int cols: Math.max(1, Math.floor(width / (Kirigami.Units.gridUnit * 15)))
+                    cellWidth: Math.floor(width / cols)
+                    cellHeight: cellWidth * 9 / 16 + Kirigami.Units.gridUnit * 4.4
+                    boundsBehavior: Flickable.StopAtBounds
+                    QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
+                    delegate: QQC2.ItemDelegate {
+                        id: mineCard
+                        required property var modelData
+                        width: mineGrid.cellWidth
+                        height: mineGrid.cellHeight
+                        onClicked: youtube.openMyList(modelData.id)
+                        TapHandler { acceptedButtons: Qt.RightButton; onTapped: { listMenu.list = mineCard.modelData; listMenu.popup() } }
+                        contentItem: ColumnLayout {
+                            spacing: Kirigami.Units.smallSpacing
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: width * 9 / 16
+                                radius: Kirigami.Units.cornerRadius
+                                color: page.inkA(0.1)
+                                clip: true
+                                Image { anchors.fill: parent; source: mineCard.modelData.thumb; fillMode: Image.PreserveAspectCrop; asynchronous: true; sourceSize.width: 480; visible: status === Image.Ready }
+                                Kirigami.Icon { anchors.centerIn: parent; visible: !mineCard.modelData.thumb; source: "view-media-playlist"; width: Kirigami.Units.iconSizes.large; height: width }
+                                Rectangle {
+                                    anchors { right: parent.right; bottom: parent.bottom; margins: 6 }
+                                    width: mineCount.implicitWidth + 10; height: mineCount.implicitHeight + 4; radius: 4; color: "#cc000000"
+                                    Text { id: mineCount; anchors.centerIn: parent; text: mineCard.modelData.count + (mineCard.modelData.count === 1 ? " video" : " videos"); color: "white"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                }
+                            }
+                            QQC2.Label { Layout.fillWidth: true; text: mineCard.modelData.title; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight; font.weight: Font.DemiBold }
+                            Item { Layout.fillHeight: true }
+                        }
+                    }
+                    Kirigami.PlaceholderMessage {
+                        anchors.centerIn: parent
+                        width: parent.width - Kirigami.Units.gridUnit * 4
+                        visible: mineGrid.count === 0
+                        icon.name: "view-media-playlist"
+                        text: "No playlists yet"
+                        explanation: "Make one here, or right-click any video and choose Add to Playlist. Your playlists stay on this computer."
+                    }
                 }
             }
             // search results: videos, or channels
@@ -616,6 +693,89 @@ Kirigami.Page {
             height: visible ? implicitHeight : 0
             onTriggered: youtube.subscribe(videoMenu.video.channelId, videoMenu.video.channel, "")
         }
+        QQC2.MenuItem { text: "Add to Playlist…"; icon.name: "list-add"; onTriggered: addDialog.openFor(videoMenu.video) }
+        QQC2.MenuItem {
+            readonly property bool own: (youtube.playlist.id || "").indexOf("my:") === 0
+            text: "Remove from This Playlist"
+            icon.name: "list-remove"
+            visible: own
+            height: visible ? implicitHeight : 0
+            onTriggered: youtube.removeFromList(youtube.playlist.id.substring(3), videoMenu.video.id)
+        }
+        QQC2.MenuItem {
+            readonly property bool own: (youtube.playlist.id || "").indexOf("my:") === 0
+            text: "Move Up"
+            icon.name: "go-up"
+            visible: own
+            height: visible ? implicitHeight : 0
+            onTriggered: youtube.moveInList(youtube.playlist.id.substring(3), videoMenu.video.id, -1)
+        }
+        QQC2.MenuItem {
+            readonly property bool own: (youtube.playlist.id || "").indexOf("my:") === 0
+            text: "Move Down"
+            icon.name: "go-down"
+            visible: own
+            height: visible ? implicitHeight : 0
+            onTriggered: youtube.moveInList(youtube.playlist.id.substring(3), videoMenu.video.id, 1)
+        }
         QQC2.MenuItem { text: "Copy Link"; icon.name: "edit-copy"; onTriggered: youtube.copy("https://www.youtube.com/watch?v=" + videoMenu.video.id) }
+    }
+
+    AddToPlaylistDialog { id: addDialog }
+
+    QQC2.Menu {
+        id: listMenu
+        property var list: ({})
+        QQC2.MenuItem { text: "Play"; icon.name: "media-playback-start"; enabled: (listMenu.list.count || 0) > 0; onTriggered: youtube.playMyList(listMenu.list.id) }
+        QQC2.MenuItem { text: "Delete Playlist"; icon.name: "edit-delete"; onTriggered: { youtube.deleteList(listMenu.list.id) } }
+    }
+
+    Kirigami.Dialog {
+        id: newListDialog
+        title: "New Playlist"
+        standardButtons: Kirigami.Dialog.Cancel
+        padding: Kirigami.Units.largeSpacing
+        customFooterActions: [
+            Kirigami.Action {
+                text: "Create"
+                icon.name: "list-add"
+                enabled: newListName.text.trim() !== ""
+                onTriggered: { youtube.openMyList(youtube.createList(newListName.text)); newListDialog.close() }
+            }
+        ]
+        QQC2.TextField {
+            id: newListName
+            implicitWidth: Kirigami.Units.gridUnit * 20
+            placeholderText: "Playlist name"
+            onAccepted: if (text.trim() !== "") { youtube.openMyList(youtube.createList(text)); newListDialog.close() }
+        }
+    }
+    Kirigami.Dialog {
+        id: renameDialog
+        title: "Rename Playlist"
+        standardButtons: Kirigami.Dialog.Cancel
+        padding: Kirigami.Units.largeSpacing
+        customFooterActions: [
+            Kirigami.Action {
+                text: "Rename"
+                icon.name: "edit-rename"
+                enabled: renameName.text.trim() !== ""
+                onTriggered: { youtube.renameList((youtube.playlist.id || "").substring(3), renameName.text); renameDialog.close() }
+            }
+        ]
+        QQC2.TextField {
+            id: renameName
+            implicitWidth: Kirigami.Units.gridUnit * 20
+            onAccepted: if (text.trim() !== "") { youtube.renameList((youtube.playlist.id || "").substring(3), text); renameDialog.close() }
+        }
+    }
+    Kirigami.PromptDialog {
+        id: deleteDialog
+        title: "Delete Playlist"
+        subtitle: "Delete “" + (youtube.playlist.title || "") + "”? The videos themselves are not affected."
+        standardButtons: Kirigami.Dialog.Cancel
+        customFooterActions: [
+            Kirigami.Action { text: "Delete"; icon.name: "edit-delete"; onTriggered: { youtube.deleteList((youtube.playlist.id || "").substring(3)); deleteDialog.close() } }
+        ]
     }
 }

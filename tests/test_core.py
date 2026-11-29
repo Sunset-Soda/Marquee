@@ -3413,3 +3413,37 @@ class TwitchSavedBroadcastTests(unittest.TestCase):
             finally:
                 proxy.stop()
                 web.shutdown()
+
+
+class MyPlaylistTests(unittest.TestCase):
+    def _store(self):
+        import tempfile
+        from pathlib import Path
+        from marquee.core import youtube as yt
+        return yt, Path(tempfile.mkdtemp())
+
+    def test_create_add_remove_move_and_reload(self):
+        yt, d = self._store()
+        s = yt.Store(d)
+        a = s.create_list("Road trip")
+        b = s.create_list("road trip")                       # a name already used gets a number
+        self.assertEqual([x["title"] for x in s.lists], ["Road trip", "road trip 2"])
+        v = lambda i: {"id": i * 11, "title": "T" + i, "channel": "C", "thumb": "u", "dur": 60, "extra": "dropped"}
+        self.assertTrue(s.add_to_list(a, v("a")))
+        self.assertFalse(s.add_to_list(a, v("a")))           # already in it
+        self.assertTrue(s.add_to_list(a, v("b")))
+        self.assertTrue(s.add_to_list(a, v("c")))
+        s.move_in_list(a, "c" * 11, -1)
+        self.assertEqual([x["id"][0] for x in s.list_by_id(a)["videos"]], ["a", "c", "b"])
+        s.move_in_list(a, "a" * 11, -1)                      # already first: nothing happens
+        self.assertEqual(s.list_by_id(a)["videos"][0]["id"], "a" * 11)
+        s.remove_from_list(a, "c" * 11)
+        self.assertEqual(s.lists_with("b" * 11), [a])
+        self.assertNotIn("extra", s.list_by_id(a)["videos"][0])
+        again = yt.Store(d)                                  # kept in youtube.json
+        self.assertEqual([x["title"] for x in again.lists], ["Road trip", "road trip 2"])
+        self.assertEqual([x["id"][0] for x in again.list_by_id(a)["videos"]], ["a", "b"])
+        again.rename_list(a, "Trip")
+        again.delete_list(b)
+        self.assertEqual([x["title"] for x in yt.Store(d).lists], ["Trip"])
+        self.assertFalse(again.add_to_list("nope", v("a")))

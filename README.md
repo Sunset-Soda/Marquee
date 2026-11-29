@@ -19,7 +19,7 @@ Qt 6 + Kirigami. Native on KDE Plasma, and runs on any Linux desktop. A Windows 
 - **Subtitles:** files beside the video, tracks inside it, automatic download from OpenSubtitles (Subdl as a backup) and automatic syncing to the speech.
 
 **Online, no account needed**
-- **YouTube:** search, channels, playlists, subscriptions (Google Takeout import), history, a quality menu with Auto up to 1080p, fast start, and SponsorBlock to skip sponsor reads. Live streams start at the live point (up to 1080p) with a **● Live** button, an **Info** panel shows the description, chapters and comments, and **CC** turns on captions.
+- **YouTube:** search, channels, playlists (and your own, made in Marquee with **My Playlists** or right-click › Add to Playlist), subscriptions (Google Takeout import), history, a quality menu with Auto up to 1080p, fast start, and SponsorBlock to skip sponsor reads. Live streams start at the live point (up to 1080p) with a **● Live** button, an **Info** panel shows the description, chapters and comments, and **CC** turns on captions.
 - **YouTube Music:** songs, albums, artists and playlists in the same mini player, with lyrics and media keys. The next song is looked up while one plays, so it starts straight away. Needs the `requests` Python package.
 - **YouTube Shorts:** a vertical feed with auto-scroll, a "For you" mix, and "More like this".
 - **Podcasts:** search, subscribe by name, RSS link or Apple Podcasts link, resume where you stopped, and playback speed.

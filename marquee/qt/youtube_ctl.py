@@ -52,6 +52,7 @@ class YoutubeController(QObject):
         self._queue: list[str] = []                 # video ids that play one after another (a playlist)
         self._queue_info: list[dict] = []           # the same videos with their titles and pictures, for the list beside the player
         self._queue_title = ""
+        self._queue_pid = ""                        # which playlist is playing ("my:<id>" for one of your own)
         self._queue_open = False                    # the playlist panel beside the picture is showing (kept here: the player page is rebuilt now and then)
         self._known: dict[str, dict] = {}
         self._shorts: set[str] = set()              # ids being opened for the Shorts page (waiting or running)
@@ -484,6 +485,7 @@ class YoutubeController(QObject):
             self.play(ident)
         elif kind == "playlist":
             self._queue = []
+            self._queue_pid = ""
             self.openPlaylist(ident, "Playlist")
         elif kind == "channel":
             if ident.startswith("UC"):
@@ -555,7 +557,96 @@ class YoutubeController(QObject):
         self._queue = [v["id"] for v in self._playlist.get("videos", [])]
         self._queue_info = list(self._playlist.get("videos", []))
         self._queue_title = self._playlist.get("title", "")
+        self._queue_pid = self._playlist.get("id", "")
         self.play(vid)
+
+    # ---- your own playlists (kept in youtube.json) ----
+    @Property("QVariantList", notify=changed)
+    def myLists(self):
+        out = []
+        for x in self._store.lists:
+            first = next((v.get("thumb") for v in x["videos"] if v.get("thumb")), "")
+            out.append({"id": x["id"], "title": x["title"], "count": len(x["videos"]), "thumb": first})
+        return out
+
+    def _show_my(self):
+        """Keep an opened playlist of your own in step with what was just changed."""
+        pid = self._playlist.get("id", "")
+        if not pid.startswith("my:"):
+            return
+        x = self._store.list_by_id(pid[3:])
+        if x is None:
+            self._playlist = {}
+        else:
+            self._playlist = {"id": pid, "title": x["title"], "videos": list(x["videos"])}
+        self._sync_queue(pid)
+
+    def _sync_queue(self, pid: str):
+        """If that playlist is the one playing, the list beside the picture follows the change (the video on screen stays)."""
+        if self._queue_pid != pid:
+            return
+        x = self._store.list_by_id(pid[3:])
+        if x is None:
+            return
+        self._queue = [v["id"] for v in x["videos"]]
+        self._queue_info = list(x["videos"])
+        self._queue_title = x["title"]
+
+    @Slot(str)
+    def openMyList(self, lid: str):
+        x = self._store.list_by_id(lid)
+        if x:
+            self._playlist = {"id": "my:" + lid, "title": x["title"], "videos": list(x["videos"])}
+            self.changed.emit()
+
+    @Slot(str, result=str)
+    def createList(self, title: str):
+        lid = self._store.create_list(title)
+        self.changed.emit()
+        return lid
+
+    @Slot(str, str)
+    def renameList(self, lid: str, title: str):
+        self._store.rename_list(lid, title)
+        self._show_my()
+        self.changed.emit()
+
+    @Slot(str)
+    def deleteList(self, lid: str):
+        self._store.delete_list(lid)
+        if self._playlist.get("id") == "my:" + lid:
+            self._playlist = {}
+        self.changed.emit()
+
+    @Slot(str, "QVariantMap", result=bool)
+    def addToList(self, lid: str, video):
+        ok = self._store.add_to_list(lid, dict(video))
+        self._show_my()
+        self.changed.emit()
+        return ok
+
+    @Slot(str, str)
+    def removeFromList(self, lid: str, vid: str):
+        self._store.remove_from_list(lid, vid)
+        self._show_my()
+        self.changed.emit()
+
+    @Slot(str, str, int)
+    def moveInList(self, lid: str, vid: str, delta: int):
+        self._store.move_in_list(lid, vid, delta)
+        self._show_my()
+        self.changed.emit()
+
+    @Slot(str, result="QVariantList")
+    def listsWith(self, vid: str):
+        return self._store.lists_with(vid)
+
+    @Slot(str)
+    def playMyList(self, lid: str):
+        x = self._store.list_by_id(lid)
+        if x and x["videos"]:
+            self.openMyList(lid)
+            self.playInPlaylist(x["videos"][0]["id"])
 
     @Property("QVariant", notify=changed)
     def queue(self):
