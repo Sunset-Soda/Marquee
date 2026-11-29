@@ -3463,3 +3463,23 @@ class WatchedCoverTests(unittest.TestCase):
         again = yt.Store(d)
         self.assertFalse(again.cover_watched)
         self.assertEqual(again.watched_ids(), {"a" * 11: True})
+
+
+class SavedVideoCheckTests(unittest.TestCase):
+    def test_truncated_or_short_file_is_not_whole(self):
+        import shutil, subprocess, tempfile
+        from pathlib import Path
+        from marquee.core import youtube as yt
+        if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+            self.skipTest("needs ffmpeg and ffprobe")
+        d = Path(tempfile.mkdtemp())
+        good = d / "a-1080p.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=128x72:rate=10", "-t", "10", "-pix_fmt", "yuv420p",
+                        "-c:v", "libx264", str(good)], check=True)
+        self.assertTrue(yt.mp4_whole(good, 10))
+        self.assertTrue(yt.mp4_whole(good, 0))
+        self.assertFalse(yt.mp4_whole(good, 60))                  # it is much shorter than YouTube says
+        cut = d / "b-1080p.mp4"
+        cut.write_bytes(good.read_bytes()[:3000])                 # a download that stopped part way
+        self.assertFalse(yt.mp4_whole(cut, 10))
+        self.assertFalse(yt.mp4_whole(d / "missing.mp4", 10))

@@ -793,6 +793,15 @@ class YoutubeController(QObject):
         self._dlp.keep = max(self._store.keep_count, self.SHORTS_KEEP)
         self._job(f"play:{video_id}", lambda: self._dlp.resolve_short(video_id, dict(known), quality=quality, speed=speed))
 
+    @Slot(str, float)
+    def recover(self, video_id: str, seconds: float):
+        """The saved copy would not play: throw it away and fetch the video again from where you were."""
+        dur = float((self._c.yt_info.get("yt:" + video_id) or {}).get("dur") or 0)
+        gone = self._dlp.forget_saved(video_id, dur)
+        _log(f"{video_id}: playback failed; " + (f"{gone} saved copy that was not whole deleted, fetching it again" if gone else "the saved copy is whole, so opening it again"))
+        self._upgraded.pop(video_id, None)
+        self.reopen(video_id, seconds, self._store.quality)
+
     @Slot(str, float, str)
     def reopen(self, video_id: str, seconds: float, quality: str):
         """Play the same video again at another quality, from where you were."""

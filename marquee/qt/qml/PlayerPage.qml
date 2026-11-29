@@ -516,7 +516,7 @@ Kirigami.Page {
             if (!!pp.info.yt && !pp.isLive && pp.retriedId !== pp.info.id) {
                 pp.retriedId = pp.info.id
                 console.log("marquee: youtube: playback failed (" + message + "); reopening " + pp.info.id + " at " + Math.round(videoPlayer.position / 1000) + "s")
-                youtube.reopen(pp.info.id.substring(3), videoPlayer.position / 1000, youtube.quality)
+                youtube.recover(pp.info.id.substring(3), videoPlayer.position / 1000)
                 return
             }
             pp.errorText = pp.isLive

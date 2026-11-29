@@ -320,6 +320,22 @@ _DASH_GUARD = threading.Lock()
 _DASH_BUSY: dict[str, threading.Lock] = {}      # "<id>-<size>p" -> held while that file is being downloaded
 
 
+def mp4_whole(path: Path, dur: float = 0.0) -> bool:
+    """True if this saved video is complete enough to play: ffprobe reads its length and it is nearly the length YouTube
+    gave. A download cut short (the app closed, a merge that stopped) leaves a file that is big enough to look finished
+    but that the player cannot open. Without ffprobe the file is trusted."""
+    exe = shutil.which("ffprobe")
+    if not exe:
+        return True
+    try:
+        out = subprocess.run([exe, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path)],
+                             capture_output=True, text=True, timeout=30).stdout.strip()
+        got = float(out)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    return got >= dur * 0.97 if dur > 0 else got > 0
+
+
 def dash_in_use(f: Path) -> bool:
     """True for a file that is being downloaded right now (the cache clean-up must leave it alone)."""
     with _DASH_GUARD:
@@ -688,9 +704,22 @@ class YtDlp:
     def dash_file(self, video_id: str, res: int) -> Path:
         return cache_dir() / "youtube" / f"{video_id}-{res}p.mp4"
 
-    def dash_cached(self, video_id: str, res: int) -> bool:
+    def dash_cached(self, video_id: str, res: int, dur: float = 0.0) -> bool:
         f = self.dash_file(video_id, res)
-        return f.exists() and f.stat().st_size >= 1_000_000
+        return f.exists() and f.stat().st_size >= 1_000_000 and mp4_whole(f, dur)
+
+    def forget_saved(self, video_id: str, dur: float = 0.0) -> int:
+        """Delete the saved copies of a video that are not whole (so the next open fetches them fresh); a good copy stays,
+        since the trouble was then not the file. Returns how many were deleted."""
+        n = 0
+        for f in (cache_dir() / "youtube").glob(f"{video_id}*"):
+            if f.suffix == ".mp4" and not dash_in_use(f) and not mp4_whole(f, dur):
+                try:
+                    f.unlink()
+                    n += 1
+                except OSError:
+                    pass
+        return n
 
     def resolve(self, video_id: str, probe: Callable[[dict], bool] | None = None, quality: str = "auto",
                 speed: float = 0.0, fast: bool = False, on_upgrade: Callable[[dict], None] | None = None,
@@ -726,7 +755,7 @@ class YtDlp:
             want = choose_level(quality, first.get("levels") or [], speed, budget=AUTO_BUDGET * (2 if fast else 1))
             print(f"[youtube] {video_id}: quality {quality}: levels {[l['res'] for l in first.get('levels') or []]} -> {want}p",
                   file=sys.stderr, flush=True)
-            if want > 360 and fast and not self.dash_cached(video_id, want):
+            if want > 360 and fast and not self.dash_cached(video_id, want, float(first.get("dur") or 0)):
                 quick = {"res": want, "meta": dict(first)}
                 print(f"[youtube] {video_id}: starting at 360p; {want}p will follow", file=sys.stderr, flush=True)
                 if on_upgrade:
@@ -982,7 +1011,9 @@ class YtDlp:
         folder.mkdir(parents=True, exist_ok=True)
         target = folder / f"{video_id}-{res}p.mp4"
         expect = int(float(meta.get("dur") or 0) * MIN_BYTES_PER_SECOND)
-        if target.exists() and target.stat().st_size >= max(expect, 1_000_000):
+        if target.exists() and target.stat().st_size >= max(expect, 1_000_000) and not mp4_whole(target, float(meta.get("dur") or 0)):
+            print(f"[youtube] {video_id}: the saved {res}p file is incomplete; fetching it again", file=sys.stderr, flush=True)
+        elif target.exists() and target.stat().st_size >= max(expect, 1_000_000):
             target.touch()                      # already fetched at this quality: play it again at once
             size = target.stat().st_size
             print(f"[youtube] {video_id}: reusing the {res}p file from earlier", file=sys.stderr, flush=True)
