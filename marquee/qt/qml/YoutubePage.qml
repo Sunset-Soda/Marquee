@@ -143,7 +143,7 @@ Kirigami.Page {
             onClicked: vg.inPlaylist ? youtube.playInPlaylist(modelData.id) : youtube.play(modelData.id)
             TapHandler { acceptedButtons: Qt.RightButton; onTapped: vg.menu(card, card.modelData) }
             readonly property real watched: youtube.positions[modelData.id] || 0
-            readonly property bool seen: vg.showWatched && youtube.coverWatched && youtube.watchedIds[modelData.id] === true
+            readonly property bool seen: vg.showWatched && youtube.coverWatched && (youtube.watchedIds[modelData.id] === true || watched > 0)
             readonly property string meta: [modelData.viewsText, modelData.agoText].filter(function (x) { return x !== "" }).join(" · ")
             contentItem: Loader { sourceComponent: vg.list ? rowView : tileView }
 
