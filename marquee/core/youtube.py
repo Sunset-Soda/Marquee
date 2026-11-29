@@ -320,10 +320,47 @@ _DASH_GUARD = threading.Lock()
 _DASH_BUSY: dict[str, threading.Lock] = {}      # "<id>-<size>p" -> held while that file is being downloaded
 
 
+def mp4_whole(path: Path, dur: float = 0.0) -> bool:
+    """True if this saved video is complete enough to play: ffprobe reads its length and it is nearly the length YouTube
+    gave. A download cut short (the app closed, a merge that stopped) leaves a file that is big enough to look finished
+    but that the player cannot open. Without ffprobe the file is trusted."""
+    exe = shutil.which("ffprobe")
+    if not exe:
+        return True
+    try:
+        out = subprocess.run([exe, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path)],
+                             capture_output=True, text=True, timeout=30).stdout.strip()
+        got = float(out)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    return got >= dur * 0.97 if dur > 0 else got > 0
+
+
+_PLAYING: set[str] = set()                   # the saved file the player has open (it may be paused for hours)
+
+
+def set_playing(path: str) -> None:
+    """Tell the cache which saved file is on screen, so no clean-up deletes it from under a paused video."""
+    _PLAYING.clear()
+    if path:
+        _PLAYING.add(str(path))
+
+
 def dash_in_use(f: Path) -> bool:
-    """True for a file that is being downloaded right now (the cache clean-up must leave it alone)."""
+    """True for a file that is being downloaded right now or is the one playing (the cache clean-up must leave it alone)."""
+    if str(f) in _PLAYING:
+        return True
     with _DASH_GUARD:
         return any(lock.locked() and f.name.startswith(key) for key, lock in _DASH_BUSY.items())
+
+
+def spare(f: Path) -> bool:
+    """True for a file the automatic clean-up must not delete: in use, or touched within the last hour (it may be the video
+    another Marquee window has paused)."""
+    try:
+        return dash_in_use(f) or time.time() - f.stat().st_mtime < 3600
+    except OSError:
+        return True
 
 
 def clear_cache(keep: str = "") -> tuple[int, int]:
@@ -675,6 +712,7 @@ class YtDlp:
 
     _client = ""
     keep = 3                                    # how many fetched videos stay in the cache
+    fallback: dict[str, str] = {}               # video id -> why the bigger picture was not used (shown once, then forgotten)
     retry_wait = 3.5
     progress: Callable[[str], None] | None = None
 
@@ -688,9 +726,22 @@ class YtDlp:
     def dash_file(self, video_id: str, res: int) -> Path:
         return cache_dir() / "youtube" / f"{video_id}-{res}p.mp4"
 
-    def dash_cached(self, video_id: str, res: int) -> bool:
+    def dash_cached(self, video_id: str, res: int, dur: float = 0.0) -> bool:
         f = self.dash_file(video_id, res)
-        return f.exists() and f.stat().st_size >= 1_000_000
+        return f.exists() and f.stat().st_size >= 1_000_000 and mp4_whole(f, dur)
+
+    def forget_saved(self, video_id: str, dur: float = 0.0) -> int:
+        """Delete the saved copies of a video that are not whole (so the next open fetches them fresh); a good copy stays,
+        since the trouble was then not the file. Returns how many were deleted."""
+        n = 0
+        for f in (cache_dir() / "youtube").glob(f"{video_id}*"):
+            if f.suffix == ".mp4" and not dash_in_use(f) and not mp4_whole(f, dur):
+                try:
+                    f.unlink()
+                    n += 1
+                except OSError:
+                    pass
+        return n
 
     def resolve(self, video_id: str, probe: Callable[[dict], bool] | None = None, quality: str = "auto",
                 speed: float = 0.0, fast: bool = False, on_upgrade: Callable[[dict], None] | None = None,
@@ -726,7 +777,7 @@ class YtDlp:
             want = choose_level(quality, first.get("levels") or [], speed, budget=AUTO_BUDGET * (2 if fast else 1))
             print(f"[youtube] {video_id}: quality {quality}: levels {[l['res'] for l in first.get('levels') or []]} -> {want}p",
                   file=sys.stderr, flush=True)
-            if want > 360 and fast and not self.dash_cached(video_id, want):
+            if want > 360 and fast and not self.dash_cached(video_id, want, float(first.get("dur") or 0)):
                 quick = {"res": want, "meta": dict(first)}
                 print(f"[youtube] {video_id}: starting at 360p; {want}p will follow", file=sys.stderr, flush=True)
                 if on_upgrade:
@@ -736,6 +787,7 @@ class YtDlp:
                     return self.fetch_dash(video_id, first, want)
                 except RuntimeError as e:
                     print(f"[youtube] {video_id}: {want}p not available ({str(e)[:100]}); streaming instead", file=sys.stderr, flush=True)
+                    self.fallback[video_id] = f"{want}p could not be fetched ({str(e)[:90]}), so this is playing at 360p"
 
         def check(info: dict) -> bool:
             # yt-dlp itself pauses ~3 s before the first download ("as required by the site"). An address asked for too
@@ -925,7 +977,7 @@ class YtDlp:
         import atexit
         folder = cache_dir() / "youtube"
         folder.mkdir(parents=True, exist_ok=True)
-        for old in sorted(folder.glob("*"), key=lambda f: f.stat().st_mtime, reverse=True)[5:]:
+        for old in [f for f in sorted(folder.glob("*"), key=lambda f: f.stat().st_mtime, reverse=True)[5:] if not spare(f)]:
             try:
                 old.unlink()
             except OSError:
@@ -982,7 +1034,9 @@ class YtDlp:
         folder.mkdir(parents=True, exist_ok=True)
         target = folder / f"{video_id}-{res}p.mp4"
         expect = int(float(meta.get("dur") or 0) * MIN_BYTES_PER_SECOND)
-        if target.exists() and target.stat().st_size >= max(expect, 1_000_000):
+        if target.exists() and target.stat().st_size >= max(expect, 1_000_000) and not mp4_whole(target, float(meta.get("dur") or 0)):
+            print(f"[youtube] {video_id}: the saved {res}p file is incomplete; fetching it again", file=sys.stderr, flush=True)
+        elif target.exists() and target.stat().st_size >= max(expect, 1_000_000):
             target.touch()                      # already fetched at this quality: play it again at once
             size = target.stat().st_size
             print(f"[youtube] {video_id}: reusing the {res}p file from earlier", file=sys.stderr, flush=True)
@@ -1134,6 +1188,7 @@ class Store:
         self.speed = 0.0
         self.cache = "3"                             # "1" | "3" | "10" | "exit" (keep 3, wipe when Marquee closes)
         self.list_mode = False                       # Subscriptions / Recommended shown as a list
+        self.cover_watched = True                    # videos in your history get an animated cover over the thumbnail
         self.fast = True                             # start at 360p at once and upgrade in the background
         self.caption_lang = ""                       # the caption language last chosen ("en"), picked again on the next video that has it
         self.positions: dict[str, dict] = {}        # video id -> {pos, dur, t}: where you stopped watching
@@ -1146,6 +1201,7 @@ class Store:
             self.fast = bool(d.get("fast", True))
             self.caption_lang = str(d.get("caption_lang", "") or "")
             self.list_mode = bool(d.get("list_mode", False))
+            self.cover_watched = bool(d.get("cover_watched", True))
             self.cache = d.get("cache", "3") if d.get("cache", "3") in ("1", "3", "10", "exit") else "3"
             self.subs = [s for s in d.get("subs", []) if s.get("id")]
             self.history = [h for h in d.get("history", []) if h.get("id")]
@@ -1160,7 +1216,7 @@ class Store:
         try:
             self._file.parent.mkdir(parents=True, exist_ok=True)
             self._file.write_text(json.dumps({"subs": self.subs, "history": self.history, "browser": self.browser,
-                                                      "quality": self.quality, "speed": self.speed, "fast": self.fast, "cache": self.cache, "list_mode": self.list_mode,
+                                                      "quality": self.quality, "speed": self.speed, "fast": self.fast, "cache": self.cache, "list_mode": self.list_mode, "cover_watched": self.cover_watched,
                                                       "positions": self.positions, "caption_lang": self.caption_lang, "lists": self.lists}, indent=1))
         except OSError:
             pass
@@ -1306,6 +1362,13 @@ class Store:
     def set_cache(self, mode: str) -> None:
         self.cache = mode if mode in ("1", "3", "10", "exit") else "3"
         self.save()
+
+    def set_cover_watched(self, on: bool) -> None:
+        self.cover_watched = bool(on)
+        self.save()
+
+    def watched_ids(self) -> dict:
+        return {h["id"]: True for h in self.history}
 
     def set_list_mode(self, on: bool) -> None:
         self.list_mode = bool(on)

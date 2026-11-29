@@ -1489,6 +1489,12 @@ class YoutubeQualityTests(unittest.TestCase):
     LV = [{"res": 360, "size": 20_000_000}, {"res": 480, "size": 40_000_000},
           {"res": 720, "size": 90_000_000}, {"res": 1080, "size": 200_000_000}]
 
+    def setUp(self):                                     # the saved files in these tests are filler bytes, not real videos
+        from unittest import mock
+        patch = mock.patch.object(youtube, "mp4_whole", return_value=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_fixed(self):
         self.assertEqual(youtube.choose_level("720", self.LV), 720)
         self.assertEqual(youtube.choose_level("1080", self.LV[:2]), 480)
@@ -3447,3 +3453,64 @@ class MyPlaylistTests(unittest.TestCase):
         again.delete_list(b)
         self.assertEqual([x["title"] for x in yt.Store(d).lists], ["Trip"])
         self.assertFalse(again.add_to_list("nope", v("a")))
+
+
+class WatchedCoverTests(unittest.TestCase):
+    def test_cover_setting_and_watched_ids_persist(self):
+        import tempfile
+        from pathlib import Path
+        from marquee.core import youtube as yt
+        d = Path(tempfile.mkdtemp())
+        s = yt.Store(d)
+        self.assertTrue(s.cover_watched)
+        s.watched({"id": "a" * 11, "title": "T"})
+        self.assertEqual(s.watched_ids(), {"a" * 11: True})
+        s.set_cover_watched(False)
+        again = yt.Store(d)
+        self.assertFalse(again.cover_watched)
+        self.assertEqual(again.watched_ids(), {"a" * 11: True})
+
+
+class SavedVideoCheckTests(unittest.TestCase):
+    def test_truncated_or_short_file_is_not_whole(self):
+        import shutil, subprocess, tempfile
+        from pathlib import Path
+        from marquee.core import youtube as yt
+        if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+            self.skipTest("needs ffmpeg and ffprobe")
+        d = Path(tempfile.mkdtemp())
+        good = d / "a-1080p.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=128x72:rate=10", "-t", "10", "-pix_fmt", "yuv420p",
+                        "-c:v", "libx264", str(good)], check=True)
+        self.assertTrue(yt.mp4_whole(good, 10))
+        self.assertTrue(yt.mp4_whole(good, 0))
+        self.assertFalse(yt.mp4_whole(good, 60))                  # it is much shorter than YouTube says
+        cut = d / "b-1080p.mp4"
+        cut.write_bytes(good.read_bytes()[:3000])                 # a download that stopped part way
+        self.assertFalse(yt.mp4_whole(cut, 10))
+        self.assertFalse(yt.mp4_whole(d / "missing.mp4", 10))
+
+
+class PlayingFileSafetyTests(unittest.TestCase):
+    def test_playing_and_recent_files_are_spared(self):
+        import os
+        import tempfile
+        import time as _t
+        from pathlib import Path
+        from marquee.core import youtube as yt
+        d = Path(tempfile.mkdtemp())
+        old, fresh, playing = d / "old.mp4", d / "fresh.mp4", d / "playing.mp4"
+        for f in (old, fresh, playing):
+            f.write_bytes(b"x")
+        long_ago = _t.time() - 7200
+        os.utime(old, (long_ago, long_ago))
+        os.utime(playing, (long_ago, long_ago))
+        yt.set_playing(str(playing))
+        try:
+            self.assertFalse(yt.spare(old))              # old and not on screen: may go
+            self.assertTrue(yt.spare(fresh))             # touched within the hour (maybe another window's)
+            self.assertTrue(yt.spare(playing))           # on screen, even paused for hours
+            yt.set_playing("")
+            self.assertFalse(yt.spare(playing))
+        finally:
+            yt.set_playing("")

@@ -52,6 +52,7 @@ class YoutubeController(QObject):
         self._queue: list[str] = []                 # video ids that play one after another (a playlist)
         self._queue_info: list[dict] = []           # the same videos with their titles and pictures, for the list beside the player
         self._queue_title = ""
+        self._quality_once: dict[str, str] = {}     # video id -> a size to open it at this once (without changing your setting)
         self._queue_pid = ""                        # which playlist is playing ("my:<id>" for one of your own)
         self._queue_open = False                    # the playlist panel beside the picture is showing (kept here: the player page is rebuilt now and then)
         self._known: dict[str, dict] = {}
@@ -212,6 +213,20 @@ class YoutubeController(QObject):
     @Property(bool, notify=changed)
     def listMode(self):
         return self._store.list_mode
+
+    @Property(bool, notify=changed)
+    def coverWatched(self):
+        return self._store.cover_watched
+
+    @Slot(bool)
+    def setCoverWatched(self, on: bool):
+        self._store.set_cover_watched(on)
+        self.changed.emit()
+
+    @Property("QVariantMap", notify=changed)
+    def watchedIds(self):
+        """The videos you have played (your history), by id, so their thumbnails can be marked."""
+        return self._store.watched_ids()
 
     @Slot(bool)
     def setListMode(self, on: bool):
@@ -720,8 +735,9 @@ class YoutubeController(QObject):
     @Slot(str)
     def play(self, video_id: str, fast: bool = True):
         """Look up the stream for a video, then say it is ready."""
-        quality, speed = self._store.quality, self._store.speed
+        quality, speed = self._quality_once.pop(video_id, None) or self._store.quality, self._store.speed
         self._dlp.keep = self._store.keep_count
+        self._dlp.fallback.pop(video_id, None)
         fast = fast and self._store.fast
         self._job(f"play:{video_id}", lambda: self._dlp.resolve(
             video_id, quality=quality, speed=speed, fast=fast,
@@ -778,6 +794,20 @@ class YoutubeController(QObject):
         quality, speed = self._store.quality, self._store.speed
         self._dlp.keep = max(self._store.keep_count, self.SHORTS_KEEP)
         self._job(f"play:{video_id}", lambda: self._dlp.resolve_short(video_id, dict(known), quality=quality, speed=speed))
+
+    @Slot(str, float)
+    def recover(self, video_id: str, seconds: float):
+        """The saved copy would not play: throw it away and fetch the video again from where you were."""
+        dur = float((self._c.yt_info.get("yt:" + video_id) or {}).get("dur") or 0)
+        gone = self._dlp.forget_saved(video_id, dur)
+        _log(f"{video_id}: playback failed; " + (f"{gone} saved copy that was not whole deleted, fetching it again" if gone else "the saved copy is whole, so opening it again"))
+        self._upgraded.pop(video_id, None)
+        res = int((self._c.yt_info.get("yt:" + video_id) or {}).get("res") or 0)
+        if res >= 480:
+            self._quality_once[video_id] = str(res)        # come back at the size that was playing, not at 360p
+        self._resume[video_id] = max(0.0, seconds)
+        self.changed.emit()
+        self.play(video_id, fast=False)
 
     @Slot(str, float, str)
     def reopen(self, video_id: str, seconds: float, quality: str):
@@ -960,6 +990,7 @@ class YoutubeController(QObject):
         known = self._known.get(vid, {})
         if vid not in self._shorts:
             self._current_file = info.get("file", "")
+            yt.set_playing(self._current_file)
         else:
             self._short_files[vid] = info.get("file", "")
         up = info.get("upgrade")
@@ -984,4 +1015,7 @@ class YoutubeController(QObject):
             self._pump_shorts()
             return
         self._store.watched(row)
+        why = self._dlp.fallback.pop(vid, "")
+        if why:
+            self._c.toast.emit(why[0].upper() + why[1:])
         self.ready.emit(f"yt:{vid}")
