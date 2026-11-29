@@ -213,6 +213,20 @@ class YoutubeController(QObject):
     def listMode(self):
         return self._store.list_mode
 
+    @Property(bool, notify=changed)
+    def coverWatched(self):
+        return self._store.cover_watched
+
+    @Slot(bool)
+    def setCoverWatched(self, on: bool):
+        self._store.set_cover_watched(on)
+        self.changed.emit()
+
+    @Property("QVariantMap", notify=changed)
+    def watchedIds(self):
+        """The videos you have played (your history), by id, so their thumbnails can be marked."""
+        return self._store.watched_ids()
+
     @Slot(bool)
     def setListMode(self, on: bool):
         self._store.set_list_mode(on)

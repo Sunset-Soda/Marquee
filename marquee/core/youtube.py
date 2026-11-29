@@ -1134,6 +1134,7 @@ class Store:
         self.speed = 0.0
         self.cache = "3"                             # "1" | "3" | "10" | "exit" (keep 3, wipe when Marquee closes)
         self.list_mode = False                       # Subscriptions / Recommended shown as a list
+        self.cover_watched = True                    # videos in your history get an animated cover over the thumbnail
         self.fast = True                             # start at 360p at once and upgrade in the background
         self.caption_lang = ""                       # the caption language last chosen ("en"), picked again on the next video that has it
         self.positions: dict[str, dict] = {}        # video id -> {pos, dur, t}: where you stopped watching
@@ -1146,6 +1147,7 @@ class Store:
             self.fast = bool(d.get("fast", True))
             self.caption_lang = str(d.get("caption_lang", "") or "")
             self.list_mode = bool(d.get("list_mode", False))
+            self.cover_watched = bool(d.get("cover_watched", True))
             self.cache = d.get("cache", "3") if d.get("cache", "3") in ("1", "3", "10", "exit") else "3"
             self.subs = [s for s in d.get("subs", []) if s.get("id")]
             self.history = [h for h in d.get("history", []) if h.get("id")]
@@ -1160,7 +1162,7 @@ class Store:
         try:
             self._file.parent.mkdir(parents=True, exist_ok=True)
             self._file.write_text(json.dumps({"subs": self.subs, "history": self.history, "browser": self.browser,
-                                                      "quality": self.quality, "speed": self.speed, "fast": self.fast, "cache": self.cache, "list_mode": self.list_mode,
+                                                      "quality": self.quality, "speed": self.speed, "fast": self.fast, "cache": self.cache, "list_mode": self.list_mode, "cover_watched": self.cover_watched,
                                                       "positions": self.positions, "caption_lang": self.caption_lang, "lists": self.lists}, indent=1))
         except OSError:
             pass
@@ -1306,6 +1308,13 @@ class Store:
     def set_cache(self, mode: str) -> None:
         self.cache = mode if mode in ("1", "3", "10", "exit") else "3"
         self.save()
+
+    def set_cover_watched(self, on: bool) -> None:
+        self.cover_watched = bool(on)
+        self.save()
+
+    def watched_ids(self) -> dict:
+        return {h["id"]: True for h in self.history}
 
     def set_list_mode(self, on: bool) -> None:
         self.list_mode = bool(on)

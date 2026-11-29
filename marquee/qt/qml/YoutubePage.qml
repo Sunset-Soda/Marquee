@@ -54,6 +54,13 @@ Kirigami.Page {
             onTriggered: youtube.setListMode(!youtube.listMode)
         },
         Kirigami.Action {
+            text: "Cover Watched Videos"
+            icon.name: "view-visible"
+            checkable: true
+            checked: youtube.coverWatched
+            onTriggered: youtube.setCoverWatched(!youtube.coverWatched)
+        },
+        Kirigami.Action {
             text: "Import Subscriptions…"
             icon.name: "document-import"
             onTriggered: importHelp.open()
@@ -108,6 +115,7 @@ Kirigami.Page {
         property string emptyText: ""
         property bool busy: false
         property bool list: false
+        property bool showWatched: true              // thumbnails of videos you have played get the loud cover (not in History itself)
         property bool inPlaylist: false              // clicking a video plays it with the rest of the playlist after it
         signal menu(var item, var video)
         clip: true
@@ -135,6 +143,7 @@ Kirigami.Page {
             onClicked: vg.inPlaylist ? youtube.playInPlaylist(modelData.id) : youtube.play(modelData.id)
             TapHandler { acceptedButtons: Qt.RightButton; onTapped: vg.menu(card, card.modelData) }
             readonly property real watched: youtube.positions[modelData.id] || 0
+            readonly property bool seen: vg.showWatched && youtube.coverWatched && youtube.watchedIds[modelData.id] === true
             readonly property string meta: [modelData.viewsText, modelData.agoText].filter(function (x) { return x !== "" }).join(" · ")
             contentItem: Loader { sourceComponent: vg.list ? rowView : tileView }
 
@@ -153,6 +162,7 @@ Kirigami.Page {
                         cache: true
                         sourceSize.width: 480
                     }
+                    WatchedOverlay { anchors.fill: parent; visible: card.seen }
                     HoverHandler { id: thumbHover }
                     Rectangle {
                         id: plusBtn
@@ -461,6 +471,7 @@ Kirigami.Page {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     model: youtube.history
+                    showWatched: false
                     emptyTitle: "Nothing watched yet"
                     emptyText: "Videos you play show up here. History stays on this computer."
                     onMenu: (item, v) => videoMenu.openFor(v)

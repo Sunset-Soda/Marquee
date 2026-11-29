@@ -3447,3 +3447,19 @@ class MyPlaylistTests(unittest.TestCase):
         again.delete_list(b)
         self.assertEqual([x["title"] for x in yt.Store(d).lists], ["Trip"])
         self.assertFalse(again.add_to_list("nope", v("a")))
+
+
+class WatchedCoverTests(unittest.TestCase):
+    def test_cover_setting_and_watched_ids_persist(self):
+        import tempfile
+        from pathlib import Path
+        from marquee.core import youtube as yt
+        d = Path(tempfile.mkdtemp())
+        s = yt.Store(d)
+        self.assertTrue(s.cover_watched)
+        s.watched({"id": "a" * 11, "title": "T"})
+        self.assertEqual(s.watched_ids(), {"a" * 11: True})
+        s.set_cover_watched(False)
+        again = yt.Store(d)
+        self.assertFalse(again.cover_watched)
+        self.assertEqual(again.watched_ids(), {"a" * 11: True})
