@@ -162,7 +162,7 @@ Kirigami.Page {
                         cache: true
                         sourceSize.width: 480
                     }
-                    WatchedOverlay { anchors.fill: parent; visible: card.seen }
+                    WatchedOverlay { anchors.fill: parent; visible: card.seen; name: card.modelData.channel || "" }
                     HoverHandler { id: thumbHover }
                     Rectangle {
                         id: plusBtn

@@ -1,75 +1,82 @@
 import QtQuick
 
-// Sits over a thumbnail you have already watched. Deliberately loud: a cycling rainbow, racing stripes and a shouting,
-// wobbling, pulsing label. It lets clicks through and only animates while the window is in front.
+// Sits over a thumbnail you have already watched, in the style of an 8-bit "boss is here" screen: hard-edged bands of colour
+// that scroll and flash, a black bar across the middle, and the channel's name typed out letter by letter above a blinking
+// WATCHED. It lets clicks through and only animates while the window is in front.
 Item {
     id: ov
+    property string name: ""                         // typed out like a boss's name
     clip: true
     readonly property bool going: visible && Qt.application.state === Qt.ApplicationActive
-    property real hue: 0
-    property int phrase: 0
-    readonly property var phrases: ["WATCHED!!!", "SEEN IT!", "ALREADY DONE", "YOU WATCHED THIS", "NOPE!", "REPEAT?!", "OLD NEWS"]
+    property bool flip: false                        // swaps the two colours of the bands every beat
+    property bool blink: true
+    property int typed: 0
+    property int hold: 0
+    readonly property string full: (name !== "" ? name : "WATCHED").toUpperCase().substring(0, 22)
+    readonly property real band: Math.max(10, ov.height / 9)
+    readonly property color colA: flip ? "#d82800" : "#0058f8"       // the classic red and blue, swapping
+    readonly property color colB: flip ? "#0058f8" : "#d82800"
 
-    NumberAnimation on hue { from: 0; to: 1; duration: 2400; loops: Animation.Infinite; running: ov.going }
-    Timer { interval: 650; repeat: true; running: ov.going; onTriggered: ov.phrase = (ov.phrase + 1) % ov.phrases.length }
+    Timer { interval: 110; repeat: true; running: ov.going; onTriggered: ov.flip = !ov.flip }
+    Timer { interval: 330; repeat: true; running: ov.going; onTriggered: ov.blink = !ov.blink }
+    Timer {                                          // type one letter every beat, hold, then start again
+        interval: 75; repeat: true; running: ov.going
+        onTriggered: {
+            if (ov.typed < ov.full.length) ov.typed++
+            else if (ov.hold++ > 22) { ov.hold = 0; ov.typed = 0 }
+        }
+    }
 
-    Rectangle { anchors.fill: parent; color: Qt.hsla(ov.hue, 1.0, 0.5, 0.82) }
-
-    // diagonal stripes racing across
+    // bands scrolling downward, hard edges, no smoothing
     Item {
-        id: stripes
-        width: ov.width * 3
-        height: ov.height * 3
-        anchors.centerIn: parent
-        rotation: -28
+        anchors.fill: parent
         property real shift: 0
-        NumberAnimation on shift { from: 0; to: 56; duration: 500; loops: Animation.Infinite; running: ov.going }
+        NumberAnimation on shift { from: 0; to: ov.band * 2; duration: 420; loops: Animation.Infinite; running: ov.going }
         Repeater {
-            model: Math.ceil(stripes.width / 28) + 3
+            model: 14
             Rectangle {
                 required property int index
-                x: index * 56 - 112 + stripes.shift
-                width: 28
-                height: stripes.height
-                color: Qt.hsla((ov.hue + 0.5) % 1, 1.0, 0.55, 0.55)
+                width: ov.width
+                height: ov.band
+                y: index * ov.band - ov.band * 2 + parent.shift
+                color: index % 2 === 0 ? ov.colA : ov.colB
+                antialiasing: false
             }
         }
     }
 
-    // a flashing frame
+    // the black bar with the name
     Rectangle {
-        anchors.fill: parent
-        color: "transparent"
-        border.width: 5
-        border.color: flash.on ? "white" : "black"
-        QtObject { id: flash; property bool on: false }
-        Timer { interval: 180; repeat: true; running: ov.going; onTriggered: flash.on = !flash.on }
-    }
-
-    Text {
-        id: label
-        anchors.centerIn: parent
-        width: ov.width * 0.92
-        horizontalAlignment: Text.AlignHCenter
-        wrapMode: Text.WordWrap
-        text: ov.phrases[ov.phrase]
-        font.pixelSize: Math.max(14, ov.width * 0.14)
-        font.weight: Font.Black
-        font.italic: true
-        color: "white"
-        style: Text.Outline
-        styleColor: "black"
-        SequentialAnimation on rotation {
-            loops: Animation.Infinite
-            running: ov.going
-            NumberAnimation { from: -9; to: 9; duration: 260; easing.type: Easing.InOutSine }
-            NumberAnimation { from: 9; to: -9; duration: 260; easing.type: Easing.InOutSine }
-        }
-        SequentialAnimation on scale {
-            loops: Animation.Infinite
-            running: ov.going
-            NumberAnimation { from: 0.88; to: 1.18; duration: 200; easing.type: Easing.OutQuad }
-            NumberAnimation { from: 1.18; to: 0.88; duration: 200; easing.type: Easing.InQuad }
+        anchors.verticalCenter: parent.verticalCenter
+        width: parent.width
+        height: Math.min(parent.height * 0.62, label.implicitHeight + ready.implicitHeight + 28)
+        color: "black"
+        Rectangle { anchors { left: parent.left; right: parent.right; top: parent.top } height: 3; color: "white" }
+        Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 3; color: "white" }
+        Column {
+            anchors.centerIn: parent
+            spacing: 6
+            Text {
+                id: label
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: ov.full.substring(0, ov.typed) + (ov.typed < ov.full.length && ov.blink ? "_" : "")
+                font.family: "monospace"
+                font.bold: true
+                font.pixelSize: Math.max(11, Math.min(ov.width * 0.075, ov.width * 1.5 / Math.max(8, ov.full.length)))
+                color: "white"
+                renderType: Text.NativeRendering
+            }
+            Text {
+                id: ready
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "WATCHED!"
+                visible: ov.blink || ov.typed < ov.full.length
+                font.family: "monospace"
+                font.bold: true
+                font.pixelSize: Math.max(10, ov.width * 0.07)
+                color: "#fcd800"
+                renderType: Text.NativeRendering
+            }
         }
     }
 }
