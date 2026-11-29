@@ -3489,3 +3489,28 @@ class SavedVideoCheckTests(unittest.TestCase):
         cut.write_bytes(good.read_bytes()[:3000])                 # a download that stopped part way
         self.assertFalse(yt.mp4_whole(cut, 10))
         self.assertFalse(yt.mp4_whole(d / "missing.mp4", 10))
+
+
+class PlayingFileSafetyTests(unittest.TestCase):
+    def test_playing_and_recent_files_are_spared(self):
+        import os
+        import tempfile
+        import time as _t
+        from pathlib import Path
+        from marquee.core import youtube as yt
+        d = Path(tempfile.mkdtemp())
+        old, fresh, playing = d / "old.mp4", d / "fresh.mp4", d / "playing.mp4"
+        for f in (old, fresh, playing):
+            f.write_bytes(b"x")
+        long_ago = _t.time() - 7200
+        os.utime(old, (long_ago, long_ago))
+        os.utime(playing, (long_ago, long_ago))
+        yt.set_playing(str(playing))
+        try:
+            self.assertFalse(yt.spare(old))              # old and not on screen: may go
+            self.assertTrue(yt.spare(fresh))             # touched within the hour (maybe another window's)
+            self.assertTrue(yt.spare(playing))           # on screen, even paused for hours
+            yt.set_playing("")
+            self.assertFalse(yt.spare(playing))
+        finally:
+            yt.set_playing("")

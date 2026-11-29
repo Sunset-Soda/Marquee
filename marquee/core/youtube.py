@@ -336,10 +336,31 @@ def mp4_whole(path: Path, dur: float = 0.0) -> bool:
     return got >= dur * 0.97 if dur > 0 else got > 0
 
 
+_PLAYING: set[str] = set()                   # the saved file the player has open (it may be paused for hours)
+
+
+def set_playing(path: str) -> None:
+    """Tell the cache which saved file is on screen, so no clean-up deletes it from under a paused video."""
+    _PLAYING.clear()
+    if path:
+        _PLAYING.add(str(path))
+
+
 def dash_in_use(f: Path) -> bool:
-    """True for a file that is being downloaded right now (the cache clean-up must leave it alone)."""
+    """True for a file that is being downloaded right now or is the one playing (the cache clean-up must leave it alone)."""
+    if str(f) in _PLAYING:
+        return True
     with _DASH_GUARD:
         return any(lock.locked() and f.name.startswith(key) for key, lock in _DASH_BUSY.items())
+
+
+def spare(f: Path) -> bool:
+    """True for a file the automatic clean-up must not delete: in use, or touched within the last hour (it may be the video
+    another Marquee window has paused)."""
+    try:
+        return dash_in_use(f) or time.time() - f.stat().st_mtime < 3600
+    except OSError:
+        return True
 
 
 def clear_cache(keep: str = "") -> tuple[int, int]:
@@ -691,6 +712,7 @@ class YtDlp:
 
     _client = ""
     keep = 3                                    # how many fetched videos stay in the cache
+    fallback: dict[str, str] = {}               # video id -> why the bigger picture was not used (shown once, then forgotten)
     retry_wait = 3.5
     progress: Callable[[str], None] | None = None
 
@@ -765,6 +787,7 @@ class YtDlp:
                     return self.fetch_dash(video_id, first, want)
                 except RuntimeError as e:
                     print(f"[youtube] {video_id}: {want}p not available ({str(e)[:100]}); streaming instead", file=sys.stderr, flush=True)
+                    self.fallback[video_id] = f"{want}p could not be fetched ({str(e)[:90]}), so this is playing at 360p"
 
         def check(info: dict) -> bool:
             # yt-dlp itself pauses ~3 s before the first download ("as required by the site"). An address asked for too
@@ -954,7 +977,7 @@ class YtDlp:
         import atexit
         folder = cache_dir() / "youtube"
         folder.mkdir(parents=True, exist_ok=True)
-        for old in sorted(folder.glob("*"), key=lambda f: f.stat().st_mtime, reverse=True)[5:]:
+        for old in [f for f in sorted(folder.glob("*"), key=lambda f: f.stat().st_mtime, reverse=True)[5:] if not spare(f)]:
             try:
                 old.unlink()
             except OSError:
