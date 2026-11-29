@@ -777,6 +777,10 @@ class YtDlp:
             want = choose_level(quality, first.get("levels") or [], speed, budget=AUTO_BUDGET * (2 if fast else 1))
             print(f"[youtube] {video_id}: quality {quality}: levels {[l['res'] for l in first.get('levels') or []]} -> {want}p",
                   file=sys.stderr, flush=True)
+            if want <= 360 and str(quality).isdigit() and int(quality) > 360:
+                top = max([l["res"] for l in first.get("levels") or []] or [360])
+                self.fallback[video_id] = (f"YouTube only offers this video at {top}p right now"
+                                           + (" (a recent livestream can take a day to get HD)" if top <= 360 else ""))
             if want > 360 and fast and not self.dash_cached(video_id, want, float(first.get("dur") or 0)):
                 quick = {"res": want, "meta": dict(first)}
                 print(f"[youtube] {video_id}: starting at 360p; {want}p will follow", file=sys.stderr, flush=True)
@@ -788,6 +792,39 @@ class YtDlp:
                 except RuntimeError as e:
                     print(f"[youtube] {video_id}: {want}p not available ({str(e)[:100]}); streaming instead", file=sys.stderr, flush=True)
                     self.fallback[video_id] = f"{want}p could not be fetched ({str(e)[:90]}), so this is playing at 360p"
+
+        def too_small(levels: list, got: int) -> None:
+            """Say so when the size chosen in Settings is not what is being played, instead of showing 1080p and giving 360p."""
+            if str(quality).isdigit() and int(quality) > 360 and got <= 360:
+                top = max([l["res"] for l in levels] or [360])
+                self.fallback[video_id] = (f"YouTube only offers this video at {top}p right now"
+                                           + (" (a recent livestream can take a day to get HD)" if top <= 360 else ""))
+
+        def later_plan(info: dict) -> dict | None:
+            """The default way of asking found nothing, so the size was never chosen; this way of asking (another client, or
+            your login) did. Choose it the same way, so a video that only plays with your login is not stuck at 360p."""
+            nonlocal quick
+            if first is not None or info["live"] or quick is not None:
+                return None
+            lv = info.get("levels") or []
+            w = choose_level(quality, lv, speed, budget=AUTO_BUDGET * (2 if fast else 1))
+            print(f"[youtube] {video_id}: quality {quality}: levels {[l['res'] for l in lv]} -> {w}p (found with client "
+                  f"{self._client or 'default'})", file=sys.stderr, flush=True)
+            if w <= 360:
+                too_small(lv, w)
+                return None
+            if fast and not self.dash_cached(video_id, w, float(info.get("dur") or 0)):
+                quick = {"res": w, "meta": dict(info)}
+                print(f"[youtube] {video_id}: starting at 360p; {w}p will follow", file=sys.stderr, flush=True)
+                if on_upgrade:
+                    on_upgrade(quick)
+                return None
+            try:
+                return self.fetch_dash(video_id, info, w)
+            except RuntimeError as e:
+                print(f"[youtube] {video_id}: {w}p not available ({str(e)[:100]}); streaming instead", file=sys.stderr, flush=True)
+                self.fallback[video_id] = f"{w}p could not be fetched ({str(e)[:90]}), so this is playing at 360p"
+                return None
 
         def check(info: dict) -> bool:
             # yt-dlp itself pauses ~3 s before the first download ("as required by the site"). An address asked for too
@@ -826,6 +863,10 @@ class YtDlp:
                         break                                        # no point asking again with a login we can't read
                     continue
                 meta = meta or info
+                if first is None:
+                    got = later_plan(info)
+                    if got:
+                        return got
                 if info["live"] or check(info):
                     if quick and not info["live"]:
                         info = dict(info, upgrade=quick)       # a copy: `quick["meta"]` must not carry the upgrade itself
