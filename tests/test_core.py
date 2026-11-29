@@ -1581,6 +1581,35 @@ class YoutubeQualityTests(unittest.TestCase):
                 self.assertTrue(again["file"].endswith("-720p.mp4"))       # saved already: no waiting, no upgrade
                 self.assertNotIn("upgrade", again)
 
+    def test_size_still_chosen_when_only_the_login_way_works(self):
+        """The default lookup found nothing; the one with the browser login did. The size must still be chosen from that one."""
+        import json as _json
+        good = {"id": "abcdefghijk", "title": "T", "duration": 100, "url": "https://x.test/v", "format_id": "18", "ext": "mp4",
+                "protocol": "https", "height": 360, "width": 640,
+                "formats": [{"vcodec": "none", "acodec": "mp4a", "ext": "m4a", "protocol": "https", "filesize": 1_000_000},
+                            {"vcodec": "avc1", "acodec": "none", "width": 1920, "height": 1080, "protocol": "https", "filesize": 30_000_000}]}
+
+        def runner(args):
+            return _json.dumps(good if "--cookies-from-browser" in args else {"id": "abcdefghijk", "title": "T"})
+        with tempfile.TemporaryDirectory() as tmp:
+            from unittest import mock
+            with mock.patch.object(youtube, "cache_dir", return_value=Path(tmp)):
+                dl = youtube.YtDlp(exe="yt-dlp", browser="firefox", runner=runner)
+                got = dl.resolve("abcdefghijk", probe=lambda i: True, quality="1080", fast=True)
+                self.assertEqual(got["upgrade"]["res"], 1080)
+
+    def test_says_when_only_360p_exists(self):
+        import json as _json
+        d = {"id": "abcdefghijk", "title": "T", "duration": 100, "url": "https://x.test/v", "format_id": "18", "ext": "mp4",
+             "protocol": "https", "height": 360, "width": 640, "formats": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            from unittest import mock
+            with mock.patch.object(youtube, "cache_dir", return_value=Path(tmp)):
+                dl = youtube.YtDlp(exe="yt-dlp", runner=lambda a: _json.dumps(d))
+                dl.fallback.clear()
+                dl.resolve("abcdefghijk", probe=lambda i: True, quality="1080", fast=True)
+                self.assertIn("only offers this video at 360p", dl.fallback.get("abcdefghijk", ""))
+
     def test_feed_fallback_pieces(self):
         a = [{"id": "a1", "published": 0}, {"id": "a2", "published": 0}]
         b = [{"id": "b1", "published": 0}, {"id": "a1", "published": 0}, {"id": "b3", "published": 0}]
