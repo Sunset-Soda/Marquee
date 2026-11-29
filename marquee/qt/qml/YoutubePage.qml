@@ -153,9 +153,25 @@ Kirigami.Page {
                         cache: true
                         sourceSize.width: 480
                     }
+                    HoverHandler { id: thumbHover }
+                    Rectangle {
+                        id: plusBtn
+                        visible: thumbHover.hovered || plusArea.containsMouse || plusArea.pressed
+                        anchors { right: parent.right; bottom: parent.bottom; margins: 6 }
+                        width: 30; height: 30; radius: 15
+                        color: plusArea.containsMouse ? "#e62117" : "#cc000000"
+                        Kirigami.Icon { anchors.centerIn: parent; width: 18; height: 18; source: "list-add"; color: "white" }
+                        MouseArea {
+                            id: plusArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: addPopup.openFor(card.modelData, plusBtn)
+                        }
+                    }
                     Rectangle {
                         visible: card.modelData.durText !== ""
-                        anchors { right: parent.right; bottom: parent.bottom; margins: 6 }
+                        anchors { right: plusBtn.visible ? plusBtn.left : parent.right; bottom: parent.bottom; margins: 6 }
                         width: durLabel.implicitWidth + 10
                         height: durLabel.implicitHeight + 4
                         radius: 4
@@ -456,7 +472,7 @@ Kirigami.Page {
                 RowLayout {
                     Layout.margins: Kirigami.Units.largeSpacing
                     QQC2.Label { Layout.fillWidth: true; text: youtube.myLists.length + (youtube.myLists.length === 1 ? " playlist" : " playlists"); opacity: 0.7 }
-                    QQC2.Button { text: "New Playlist"; icon.name: "list-add"; highlighted: true; onClicked: { newListName.text = ""; newListDialog.open() } }
+                    QQC2.Button { text: "New Playlist"; icon.name: "list-add"; highlighted: true; onClicked: youtube.openMyList(youtube.createList("")) }
                 }
                 GridView {
                     id: mineGrid
@@ -693,7 +709,7 @@ Kirigami.Page {
             height: visible ? implicitHeight : 0
             onTriggered: youtube.subscribe(videoMenu.video.channelId, videoMenu.video.channel, "")
         }
-        QQC2.MenuItem { text: "Add to Playlist…"; icon.name: "list-add"; onTriggered: addDialog.openFor(videoMenu.video) }
+        QQC2.MenuItem { text: "Add to Playlist…"; icon.name: "list-add"; onTriggered: addPopup.openFor(videoMenu.video, null) }
         QQC2.MenuItem {
             readonly property bool own: (youtube.playlist.id || "").indexOf("my:") === 0
             text: "Remove from This Playlist"
@@ -721,7 +737,7 @@ Kirigami.Page {
         QQC2.MenuItem { text: "Copy Link"; icon.name: "edit-copy"; onTriggered: youtube.copy("https://www.youtube.com/watch?v=" + videoMenu.video.id) }
     }
 
-    AddToPlaylistDialog { id: addDialog }
+    AddToPlaylistPopup { id: addPopup }
 
     QQC2.Menu {
         id: listMenu
@@ -730,26 +746,6 @@ Kirigami.Page {
         QQC2.MenuItem { text: "Delete Playlist"; icon.name: "edit-delete"; onTriggered: { youtube.deleteList(listMenu.list.id) } }
     }
 
-    Kirigami.Dialog {
-        id: newListDialog
-        title: "New Playlist"
-        standardButtons: Kirigami.Dialog.Cancel
-        padding: Kirigami.Units.largeSpacing
-        customFooterActions: [
-            Kirigami.Action {
-                text: "Create"
-                icon.name: "list-add"
-                enabled: newListName.text.trim() !== ""
-                onTriggered: { youtube.openMyList(youtube.createList(newListName.text)); newListDialog.close() }
-            }
-        ]
-        QQC2.TextField {
-            id: newListName
-            implicitWidth: Kirigami.Units.gridUnit * 20
-            placeholderText: "Playlist name"
-            onAccepted: if (text.trim() !== "") { youtube.openMyList(youtube.createList(text)); newListDialog.close() }
-        }
-    }
     Kirigami.Dialog {
         id: renameDialog
         title: "Rename Playlist"

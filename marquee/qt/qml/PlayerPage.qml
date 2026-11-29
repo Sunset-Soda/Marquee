@@ -446,7 +446,7 @@ Kirigami.Page {
         running: pp.isVideo && pp.subSel !== ""
         onTriggered: pp.subText = marquee.subtitleAt(player.position / 1000)
     }
-    AddToPlaylistDialog { id: addToList }
+    AddToPlaylistPopup { id: addToList }
     FileDialog {
         id: subFile
         title: "Add Subtitle File"
@@ -1023,11 +1023,12 @@ Kirigami.Page {
                     QQC2.ToolTip.visible: hovered
                 }
                 QQC2.ToolButton {
+                    id: addListBtn
                     visible: pp.isVideo && !!info.yt && !pp.isLive
                     icon.name: "list-add"
                     display: QQC2.AbstractButton.IconOnly
                     text: "Add to Playlist"
-                    onClicked: addToList.openFor({ id: (pp.itemId || "").substring(3), title: info.title || "", channel: info.sub || "", channelId: "", thumb: info.cover || "", dur: info.dur || 0 })
+                    onClicked: addToList.openFor({ id: (pp.itemId || "").substring(3), title: info.title || "", channel: info.sub || "", channelId: "", thumb: info.cover || "", dur: info.dur || 0 }, addListBtn)
                     QQC2.ToolTip.text: "Add to one of your playlists"
                     QQC2.ToolTip.visible: hovered
                 }
