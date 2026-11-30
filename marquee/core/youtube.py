@@ -1013,7 +1013,7 @@ class YtDlp:
         return {"id": video_id, "title": "", "channel": "", "file": str(files[0]), "size": files[0].stat().st_size, "headers": {},
                 "dur": 0.0, "thumb": "", "live": False, "audio": True}
 
-    def fetch_to_cache(self, video_id: str, meta: dict) -> dict:
+    def fetch_to_cache(self, video_id: str, meta: dict, login: bool = False) -> dict:
         """Start yt-dlp saving the video into the cache; return once enough has arrived to start playing it."""
         import atexit
         folder = cache_dir() / "youtube"
@@ -1030,6 +1030,8 @@ class YtDlp:
                 pass
         cmd = [self.exe, "--no-playlist", "--no-part", "--force-ipv4", "-q", "--no-warnings", *js_runtime_args(),
                "-f", FORMAT, "-o", str(folder / "%(id)s.%(ext)s"), f"https://www.youtube.com/watch?v={video_id}"]
+        if login and self.browser:
+            cmd[1:1] = ["--cookies-from-browser", cookie_spec(self.browser)]
         try:
             proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         except OSError as e:
@@ -1051,6 +1053,9 @@ class YtDlp:
                     return dict(meta, file=str(files[0]), proc=proc, headers={})
                 err = proc.stderr.read() if proc.stderr else ""
                 print(err, file=sys.stderr, flush=True)
+                if self.browser and not login and needs_login(err):
+                    print(f"[youtube] {video_id}: YouTube wants a sign-in; trying again with {self.browser}'s login", file=sys.stderr, flush=True)
+                    return self.fetch_to_cache(video_id, meta, True)
                 raise RuntimeError(_hint(err) or "yt-dlp could not fetch this video either.")
             time.sleep(0.1)
         proc.terminate()
@@ -1070,7 +1075,7 @@ class YtDlp:
         with lock:
             return self._fetch_dash(video_id, meta, res)
 
-    def _fetch_dash(self, video_id: str, meta: dict, res: int) -> dict:
+    def _fetch_dash(self, video_id: str, meta: dict, res: int, login: bool = False) -> dict:
         folder = cache_dir() / "youtube"
         folder.mkdir(parents=True, exist_ok=True)
         target = folder / f"{video_id}-{res}p.mp4"
@@ -1097,6 +1102,8 @@ class YtDlp:
                "-f", DASH_FORMAT, "-S", f"res:{res},vcodec:h264,acodec:aac", "-N", "4", "--merge-output-format", "mp4", "-o", str(folder / ("%(id)s-" + str(res) + "p.%(ext)s")),
                "--progress-template", "download:PROGRESS %(progress._percent_str)s of %(progress._total_bytes_str)s at %(progress._speed_str)s",
                "--print", "after_move:filepath", f"https://www.youtube.com/watch?v={video_id}"]
+        if login and self.browser:
+            cmd[1:1] = ["--cookies-from-browser", cookie_spec(self.browser)]
         started = time.time()
         try:
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -1123,6 +1130,10 @@ class YtDlp:
         if proc.returncode != 0 or not path or not Path(path).exists():
             text = "".join(errs)
             print(text, file=sys.stderr, flush=True)
+            if self.browser and not login and needs_login(text):
+                print(f"[youtube] {video_id}: YouTube wants a sign-in for the {res}p download; trying again with {self.browser}'s login",
+                      file=sys.stderr, flush=True)
+                return self._fetch_dash(video_id, meta, res, True)
             raise RuntimeError(_hint(text) or "YouTube won’t let yt-dlp fetch this video either.")
         got = Path(path).stat().st_size
         expect = int(float(meta.get("dur") or 0) * MIN_BYTES_PER_SECOND)
@@ -1143,6 +1154,12 @@ class YtDlp:
             return ""
         print(text, file=sys.stderr, flush=True)
         return _hint(text)
+
+
+def needs_login(text: str) -> bool:
+    """Did yt-dlp stop because YouTube wants a signed-in viewer (age-restricted video, "confirm you're not a bot")?"""
+    low = text.lower()
+    return "sign in to confirm" in low or "not a bot" in low or "age-restricted" in low or "confirm your age" in low
 
 
 def _hint(text: str) -> str:
