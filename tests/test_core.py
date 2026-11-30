@@ -1610,6 +1610,30 @@ class YoutubeQualityTests(unittest.TestCase):
                 dl.resolve("abcdefghijk", probe=lambda i: True, quality="1080", fast=True)
                 self.assertIn("only offers this video at 360p", dl.fallback.get("abcdefghijk", ""))
 
+    def test_age_restricted_download_retries_with_the_browser_login(self):
+        import os
+        import stat
+        script = """#!/usr/bin/env python3
+import sys
+a = sys.argv[1:]
+if "--cookies-from-browser" not in a:
+    sys.stderr.write("ERROR: [youtube] abcdefghijk: Sign in to confirm your age. This video may be inappropriate for some users.\\n")
+    sys.exit(1)
+out = a[a.index("-o") + 1].replace("%(id)s", "abcdefghijk").replace("%(ext)s", "mp4")
+open(out, "wb").write(b"x" * 2_000_000)
+print(out)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            from unittest import mock
+            exe = Path(tmp) / "fake-yt-dlp"
+            exe.write_text(script)
+            exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+            with mock.patch.object(youtube, "cache_dir", return_value=Path(tmp)):
+                got = youtube.YtDlp(exe=str(exe), browser="firefox").fetch_dash("abcdefghijk", {"dur": 0}, 720)
+                self.assertTrue(got["file"].endswith("abcdefghijk-720p.mp4"))
+                with self.assertRaises(RuntimeError):                        # no browser chosen: nothing to retry with
+                    youtube.YtDlp(exe=str(exe)).fetch_dash("abcdefghijk", {"dur": 0}, 480)
+
     def test_feed_fallback_pieces(self):
         a = [{"id": "a1", "published": 0}, {"id": "a2", "published": 0}]
         b = [{"id": "b1", "published": 0}, {"id": "a1", "published": 0}, {"id": "b3", "published": 0}]
