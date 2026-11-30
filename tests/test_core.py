@@ -1645,6 +1645,17 @@ class YoutubeQualityTests(unittest.TestCase):
                 self.assertIn("360p", str(cm.exception))
                 self.assertFalse((Path(tmp) / "youtube" / "abcdefghijk-1080p.mp4").exists())
 
+    def test_a_saved_file_that_is_really_360p_is_not_reused_as_1080p(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "youtube").mkdir()
+            f = Path(tmp) / "youtube" / "abcdefghijk-1080p.mp4"
+            f.write_bytes(b"x" * 2_000_000)
+            with mock.patch.object(youtube, "cache_dir", return_value=Path(tmp)), mock.patch.object(youtube, "video_height", return_value=360):
+                dl = youtube.YtDlp(exe="yt-dlp")
+                self.assertFalse(dl.dash_cached("abcdefghijk", 1080, 100))
+                self.assertFalse(f.exists())
+
     def test_says_when_only_360p_exists(self):
         import json as _json
         d = {"id": "abcdefghijk", "title": "T", "duration": 100, "url": "https://x.test/v", "format_id": "18", "ext": "mp4",

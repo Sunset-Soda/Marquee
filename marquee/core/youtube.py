@@ -741,7 +741,23 @@ class YtDlp:
 
     def dash_cached(self, video_id: str, res: int, dur: float = 0.0) -> bool:
         f = self.dash_file(video_id, res)
-        return f.exists() and f.stat().st_size >= 1_000_000 and mp4_whole(f, dur)
+        if not (f.exists() and f.stat().st_size >= 1_000_000 and mp4_whole(f, dur)):
+            return False
+        return self._true_size(f, res)
+
+    def _true_size(self, f: Path, res: int) -> bool:
+        """A saved file named for a size must be about that size. One that is really 360p (an earlier build saved those under a
+        bigger name) is deleted, so it is never played or reused as HD."""
+        high = video_height(f)
+        if not high or high >= res * 0.6:
+            return True
+        print(f"[youtube] {f.name} is really {high}p, not {res}p; deleting it", file=sys.stderr, flush=True)
+        if not dash_in_use(f):
+            try:
+                f.unlink()
+            except OSError:
+                pass
+        return False
 
     def forget_saved(self, video_id: str, dur: float = 0.0) -> int:
         """Delete the saved copies of a video that are not whole (so the next open fetches them fresh); a good copy stays,
@@ -1107,7 +1123,7 @@ class YtDlp:
         expect = int(float(meta.get("dur") or 0) * MIN_BYTES_PER_SECOND)
         if target.exists() and target.stat().st_size >= max(expect, 1_000_000) and not mp4_whole(target, float(meta.get("dur") or 0)):
             print(f"[youtube] {video_id}: the saved {res}p file is incomplete; fetching it again", file=sys.stderr, flush=True)
-        elif target.exists() and target.stat().st_size >= max(expect, 1_000_000):
+        elif target.exists() and target.stat().st_size >= max(expect, 1_000_000) and self._true_size(target, res):
             target.touch()                      # already fetched at this quality: play it again at once
             size = target.stat().st_size
             print(f"[youtube] {video_id}: reusing the {res}p file from earlier", file=sys.stderr, flush=True)
