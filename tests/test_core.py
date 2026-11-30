@@ -1631,6 +1631,20 @@ class YoutubeQualityTests(unittest.TestCase):
                 self.assertEqual(fd.call_args[0][2], 1080)
                 self.assertEqual(got["file"], "x-1080p.mp4")
 
+    def test_a_download_that_came_back_at_360p_is_not_called_1080p(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "fakedl"
+            fake.write_text("#!/bin/sh\nout=\"%s/youtube/abcdefghijk-1080p.mp4\"\nhead -c 3000000 /dev/zero > \"$out\"\necho \"$out\"\n" % tmp)
+            fake.chmod(0o755)
+            (Path(tmp) / "youtube").mkdir()
+            with mock.patch.object(youtube, "cache_dir", return_value=Path(tmp)), mock.patch.object(youtube, "video_height", return_value=360):
+                dl = youtube.YtDlp(exe=str(fake))
+                with self.assertRaises(RuntimeError) as cm:
+                    dl._fetch_dash("abcdefghijk", {"dur": 100}, 1080)
+                self.assertIn("360p", str(cm.exception))
+                self.assertFalse((Path(tmp) / "youtube" / "abcdefghijk-1080p.mp4").exists())
+
     def test_says_when_only_360p_exists(self):
         import json as _json
         d = {"id": "abcdefghijk", "title": "T", "duration": 100, "url": "https://x.test/v", "format_id": "18", "ext": "mp4",

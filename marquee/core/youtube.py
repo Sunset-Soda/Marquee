@@ -336,6 +336,19 @@ def mp4_whole(path: Path, dur: float = 0.0) -> bool:
     return got >= dur * 0.97 if dur > 0 else got > 0
 
 
+def video_height(path: Path) -> int:
+    """The picture height of a saved video, or 0 if it can't be read (then it is trusted)."""
+    exe = shutil.which("ffprobe")
+    if not exe:
+        return 0
+    try:
+        out = subprocess.run([exe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=height", "-of",
+                              "default=nw=1:nk=1", str(path)], capture_output=True, text=True, timeout=30).stdout.strip()
+        return int(out)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 0
+
+
 _PLAYING: set[str] = set()                   # the saved file the player has open (it may be paused for hours)
 
 
@@ -1087,7 +1100,7 @@ class YtDlp:
         with lock:
             return self._fetch_dash(video_id, meta, res)
 
-    def _fetch_dash(self, video_id: str, meta: dict, res: int, login: bool = False) -> dict:
+    def _fetch_dash(self, video_id: str, meta: dict, res: int, login: bool = False, clients: str = "") -> dict:
         folder = cache_dir() / "youtube"
         folder.mkdir(parents=True, exist_ok=True)
         target = folder / f"{video_id}-{res}p.mp4"
@@ -1116,6 +1129,8 @@ class YtDlp:
                "--print", "after_move:filepath", f"https://www.youtube.com/watch?v={video_id}"]
         if login and self.browser:
             cmd[1:1] = ["--cookies-from-browser", cookie_spec(self.browser)]
+        if clients:
+            cmd[1:1] = ["--extractor-args", f"youtube:player_client={clients}"]
         started = time.time()
         try:
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -1147,6 +1162,18 @@ class YtDlp:
                       file=sys.stderr, flush=True)
                 return self._fetch_dash(video_id, meta, res, True)
             raise RuntimeError(_hint(text) or "YouTube won’t let yt-dlp fetch this video either.")
+        high = video_height(Path(path))
+        if high and high < res * 0.6:
+            # yt-dlp fell back to the plain 360p stream: the file is not the size it was asked for, so do not call it that.
+            print(f"[youtube] {video_id}: asked for {res}p but the file is {high}p", file=sys.stderr, flush=True)
+            try:
+                Path(path).unlink()
+            except OSError:
+                pass
+            if not clients:
+                print(f"[youtube] {video_id}: trying again with other YouTube clients", file=sys.stderr, flush=True)
+                return self._fetch_dash(video_id, meta, res, login, "tv,web_safari,mweb")
+            raise RuntimeError(f"YouTube is only giving {high}p for this video right now")
         got = Path(path).stat().st_size
         expect = int(float(meta.get("dur") or 0) * MIN_BYTES_PER_SECOND)
         if expect and got < expect * 0.5:
