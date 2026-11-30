@@ -806,6 +806,14 @@ class YtDlp:
             nonlocal quick
             if first is not None or info["live"] or quick is not None:
                 return None
+            # A bigger copy saved earlier is used straight away, whatever this lookup says about sizes (it can come back with
+            # no list at all, and the saved file is better than 360p).
+            for r in ([int(quality)] if str(quality).isdigit() and int(quality) > 360 else [1080, 720, 480]):
+                if r > 360 and self.dash_cached(video_id, r, float(info.get("dur") or 0)):
+                    try:
+                        return self.fetch_dash(video_id, info, r)
+                    except RuntimeError:
+                        break
             lv = info.get("levels") or []
             w = choose_level(quality, lv, speed, budget=AUTO_BUDGET * (2 if fast else 1))
             print(f"[youtube] {video_id}: quality {quality}: levels {[l['res'] for l in lv]} -> {w}p (found with client "

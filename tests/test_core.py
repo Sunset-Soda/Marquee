@@ -1598,6 +1598,23 @@ class YoutubeQualityTests(unittest.TestCase):
                 got = dl.resolve("abcdefghijk", probe=lambda i: True, quality="1080", fast=True)
                 self.assertEqual(got["upgrade"]["res"], 1080)
 
+    def test_saved_big_file_is_used_even_if_the_lookup_lists_no_sizes(self):
+        import json as _json
+        d = {"id": "abcdefghijk", "title": "T", "duration": 100, "url": "https://x.test/v", "format_id": "18", "ext": "mp4",
+             "protocol": "https", "height": 360, "width": 640, "formats": []}
+
+        def runner(args):
+            return _json.dumps(d if "--cookies-from-browser" in args else {"id": "abcdefghijk", "title": "T"})
+        with tempfile.TemporaryDirectory() as tmp:
+            from unittest import mock
+            with mock.patch.object(youtube, "cache_dir", return_value=Path(tmp)), mock.patch.object(youtube, "mp4_whole", return_value=True):
+                (Path(tmp) / "youtube").mkdir()
+                (Path(tmp) / "youtube" / "abcdefghijk-1080p.mp4").write_bytes(b"x" * 2_000_000)
+                dl = youtube.YtDlp(exe="yt-dlp", browser="firefox", runner=runner)
+                got = dl.resolve("abcdefghijk", probe=lambda i: True, quality="1080", fast=True)
+                self.assertTrue(got["file"].endswith("-1080p.mp4"))
+                self.assertNotIn("abcdefghijk", dl.fallback)
+
     def test_says_when_only_360p_exists(self):
         import json as _json
         d = {"id": "abcdefghijk", "title": "T", "duration": 100, "url": "https://x.test/v", "format_id": "18", "ext": "mp4",
