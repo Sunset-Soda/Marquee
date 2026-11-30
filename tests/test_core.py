@@ -1598,6 +1598,64 @@ class YoutubeQualityTests(unittest.TestCase):
                 got = dl.resolve("abcdefghijk", probe=lambda i: True, quality="1080", fast=True)
                 self.assertEqual(got["upgrade"]["res"], 1080)
 
+    def test_saved_big_file_is_used_even_if_the_lookup_lists_no_sizes(self):
+        import json as _json
+        d = {"id": "abcdefghijk", "title": "T", "duration": 100, "url": "https://x.test/v", "format_id": "18", "ext": "mp4",
+             "protocol": "https", "height": 360, "width": 640, "formats": []}
+
+        def runner(args):
+            return _json.dumps(d if "--cookies-from-browser" in args else {"id": "abcdefghijk", "title": "T"})
+        with tempfile.TemporaryDirectory() as tmp:
+            from unittest import mock
+            with mock.patch.object(youtube, "cache_dir", return_value=Path(tmp)), mock.patch.object(youtube, "mp4_whole", return_value=True):
+                (Path(tmp) / "youtube").mkdir()
+                (Path(tmp) / "youtube" / "abcdefghijk-1080p.mp4").write_bytes(b"x" * 2_000_000)
+                dl = youtube.YtDlp(exe="yt-dlp", browser="firefox", runner=runner)
+                got = dl.resolve("abcdefghijk", probe=lambda i: True, quality="1080", fast=True)
+                self.assertTrue(got["file"].endswith("-1080p.mp4"))
+                self.assertNotIn("abcdefghijk", dl.fallback)
+
+    def test_asks_for_the_size_wanted_when_the_lookup_lists_no_sizes(self):
+        import json as _json
+        from unittest import mock
+        d = {"id": "abcdefghijk", "title": "T", "duration": 100, "url": "https://x.test/v", "format_id": "18", "ext": "mp4",
+             "protocol": "https", "height": 360, "width": 640, "formats": []}
+
+        def runner(args):
+            return _json.dumps(d if "--cookies-from-browser" in args else {"id": "abcdefghijk", "title": "T"})
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(youtube, "cache_dir", return_value=Path(tmp)):
+                dl = youtube.YtDlp(exe="yt-dlp", browser="firefox", runner=runner)
+                with mock.patch.object(dl, "fetch_dash", return_value={"file": "x-1080p.mp4"}) as fd:
+                    got = dl.resolve("abcdefghijk", probe=lambda i: True, quality="1080", fast=False)
+                self.assertEqual(fd.call_args[0][2], 1080)
+                self.assertEqual(got["file"], "x-1080p.mp4")
+
+    def test_a_download_that_came_back_at_360p_is_not_called_1080p(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "fakedl"
+            fake.write_text("#!/bin/sh\nout=\"%s/youtube/abcdefghijk-1080p.mp4\"\nhead -c 3000000 /dev/zero > \"$out\"\necho \"$out\"\n" % tmp)
+            fake.chmod(0o755)
+            (Path(tmp) / "youtube").mkdir()
+            with mock.patch.object(youtube, "cache_dir", return_value=Path(tmp)), mock.patch.object(youtube, "video_height", return_value=360):
+                dl = youtube.YtDlp(exe=str(fake))
+                with self.assertRaises(RuntimeError) as cm:
+                    dl._fetch_dash("abcdefghijk", {"dur": 100}, 1080)
+                self.assertIn("360p", str(cm.exception))
+                self.assertFalse((Path(tmp) / "youtube" / "abcdefghijk-1080p.mp4").exists())
+
+    def test_a_saved_file_that_is_really_360p_is_not_reused_as_1080p(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "youtube").mkdir()
+            f = Path(tmp) / "youtube" / "abcdefghijk-1080p.mp4"
+            f.write_bytes(b"x" * 2_000_000)
+            with mock.patch.object(youtube, "cache_dir", return_value=Path(tmp)), mock.patch.object(youtube, "video_height", return_value=360):
+                dl = youtube.YtDlp(exe="yt-dlp")
+                self.assertFalse(dl.dash_cached("abcdefghijk", 1080, 100))
+                self.assertFalse(f.exists())
+
     def test_says_when_only_360p_exists(self):
         import json as _json
         d = {"id": "abcdefghijk", "title": "T", "duration": 100, "url": "https://x.test/v", "format_id": "18", "ext": "mp4",

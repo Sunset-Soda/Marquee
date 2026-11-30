@@ -336,6 +336,19 @@ def mp4_whole(path: Path, dur: float = 0.0) -> bool:
     return got >= dur * 0.97 if dur > 0 else got > 0
 
 
+def video_height(path: Path) -> int:
+    """The picture height of a saved video, or 0 if it can't be read (then it is trusted)."""
+    exe = shutil.which("ffprobe")
+    if not exe:
+        return 0
+    try:
+        out = subprocess.run([exe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=height", "-of",
+                              "default=nw=1:nk=1", str(path)], capture_output=True, text=True, timeout=30).stdout.strip()
+        return int(out)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 0
+
+
 _PLAYING: set[str] = set()                   # the saved file the player has open (it may be paused for hours)
 
 
@@ -728,7 +741,23 @@ class YtDlp:
 
     def dash_cached(self, video_id: str, res: int, dur: float = 0.0) -> bool:
         f = self.dash_file(video_id, res)
-        return f.exists() and f.stat().st_size >= 1_000_000 and mp4_whole(f, dur)
+        if not (f.exists() and f.stat().st_size >= 1_000_000 and mp4_whole(f, dur)):
+            return False
+        return self._true_size(f, res)
+
+    def _true_size(self, f: Path, res: int) -> bool:
+        """A saved file named for a size must be about that size. One that is really 360p (an earlier build saved those under a
+        bigger name) is deleted, so it is never played or reused as HD."""
+        high = video_height(f)
+        if not high or high >= res * 0.6:
+            return True
+        print(f"[youtube] {f.name} is really {high}p, not {res}p; deleting it", file=sys.stderr, flush=True)
+        if not dash_in_use(f):
+            try:
+                f.unlink()
+            except OSError:
+                pass
+        return False
 
     def forget_saved(self, video_id: str, dur: float = 0.0) -> int:
         """Delete the saved copies of a video that are not whole (so the next open fetches them fresh); a good copy stays,
@@ -806,8 +835,20 @@ class YtDlp:
             nonlocal quick
             if first is not None or info["live"] or quick is not None:
                 return None
+            # A bigger copy saved earlier is used straight away, whatever this lookup says about sizes (it can come back with
+            # no list at all, and the saved file is better than 360p).
+            for r in ([int(quality)] if str(quality).isdigit() and int(quality) > 360 else [1080, 720, 480]):
+                if r > 360 and self.dash_cached(video_id, r, float(info.get("dur") or 0)):
+                    try:
+                        return self.fetch_dash(video_id, info, r)
+                    except RuntimeError:
+                        break
             lv = info.get("levels") or []
             w = choose_level(quality, lv, speed, budget=AUTO_BUDGET * (2 if fast else 1))
+            if not lv and w <= 360:
+                # The lookup gave no list of sizes at all (not "only 360p"), so nothing says a bigger one is missing. Ask for the
+                # size wanted; the download itself finds out, and a failure there falls back to 360p.
+                w = int(quality) if str(quality).isdigit() and int(quality) > 360 else 1080
             print(f"[youtube] {video_id}: quality {quality}: levels {[l['res'] for l in lv]} -> {w}p (found with client "
                   f"{self._client or 'default'})", file=sys.stderr, flush=True)
             if w <= 360:
@@ -1075,14 +1116,14 @@ class YtDlp:
         with lock:
             return self._fetch_dash(video_id, meta, res)
 
-    def _fetch_dash(self, video_id: str, meta: dict, res: int, login: bool = False) -> dict:
+    def _fetch_dash(self, video_id: str, meta: dict, res: int, login: bool = False, clients: str = "") -> dict:
         folder = cache_dir() / "youtube"
         folder.mkdir(parents=True, exist_ok=True)
         target = folder / f"{video_id}-{res}p.mp4"
         expect = int(float(meta.get("dur") or 0) * MIN_BYTES_PER_SECOND)
         if target.exists() and target.stat().st_size >= max(expect, 1_000_000) and not mp4_whole(target, float(meta.get("dur") or 0)):
             print(f"[youtube] {video_id}: the saved {res}p file is incomplete; fetching it again", file=sys.stderr, flush=True)
-        elif target.exists() and target.stat().st_size >= max(expect, 1_000_000):
+        elif target.exists() and target.stat().st_size >= max(expect, 1_000_000) and self._true_size(target, res):
             target.touch()                      # already fetched at this quality: play it again at once
             size = target.stat().st_size
             print(f"[youtube] {video_id}: reusing the {res}p file from earlier", file=sys.stderr, flush=True)
@@ -1104,6 +1145,8 @@ class YtDlp:
                "--print", "after_move:filepath", f"https://www.youtube.com/watch?v={video_id}"]
         if login and self.browser:
             cmd[1:1] = ["--cookies-from-browser", cookie_spec(self.browser)]
+        if clients:
+            cmd[1:1] = ["--extractor-args", f"youtube:player_client={clients}"]
         started = time.time()
         try:
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -1135,6 +1178,18 @@ class YtDlp:
                       file=sys.stderr, flush=True)
                 return self._fetch_dash(video_id, meta, res, True)
             raise RuntimeError(_hint(text) or "YouTube won’t let yt-dlp fetch this video either.")
+        high = video_height(Path(path))
+        if high and high < res * 0.6:
+            # yt-dlp fell back to the plain 360p stream: the file is not the size it was asked for, so do not call it that.
+            print(f"[youtube] {video_id}: asked for {res}p but the file is {high}p", file=sys.stderr, flush=True)
+            try:
+                Path(path).unlink()
+            except OSError:
+                pass
+            if not clients:
+                print(f"[youtube] {video_id}: trying again with other YouTube clients", file=sys.stderr, flush=True)
+                return self._fetch_dash(video_id, meta, res, login, "tv,web_safari,mweb")
+            raise RuntimeError(f"YouTube is only giving {high}p for this video right now")
         got = Path(path).stat().st_size
         expect = int(float(meta.get("dur") or 0) * MIN_BYTES_PER_SECOND)
         if expect and got < expect * 0.5:
