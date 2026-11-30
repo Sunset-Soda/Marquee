@@ -816,6 +816,10 @@ class YtDlp:
                         break
             lv = info.get("levels") or []
             w = choose_level(quality, lv, speed, budget=AUTO_BUDGET * (2 if fast else 1))
+            if not lv and w <= 360:
+                # The lookup gave no list of sizes at all (not "only 360p"), so nothing says a bigger one is missing. Ask for the
+                # size wanted; the download itself finds out, and a failure there falls back to 360p.
+                w = int(quality) if str(quality).isdigit() and int(quality) > 360 else 1080
             print(f"[youtube] {video_id}: quality {quality}: levels {[l['res'] for l in lv]} -> {w}p (found with client "
                   f"{self._client or 'default'})", file=sys.stderr, flush=True)
             if w <= 360:
