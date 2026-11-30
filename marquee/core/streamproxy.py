@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import threading
 import time
 import urllib.error
@@ -211,6 +212,8 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        print(f"[youtube] saved-file request {start}-{end} of {total} ({os.path.basename(path)}, changed "
+              f"{time.time() - os.path.getmtime(path):.0f}s ago)", file=sys.stderr, flush=True)
         self.send_response(206 if asked else 200)
         self.send_header("Content-Type", "video/mp4")
         self.send_header("Accept-Ranges", "bytes")
@@ -221,21 +224,35 @@ class _Handler(BaseHTTPRequestHandler):
         if head:
             return
         pos = start
+        why = ""
         try:
             with open(path, "rb") as f:
                 while pos <= end:
                     have = os.path.getsize(path)
                     if have <= pos:
                         if proc is not None and proc.poll() is not None and os.path.getsize(path) <= pos:
+                            why = f"the file ended at {have}"
                             break                                # yt-dlp is done (or failed) and there is no more
                         time.sleep(0.05)
                         continue
                     f.seek(pos)
                     data = f.read(min(64 * 1024, have - pos, end - pos + 1))
+                    if not data:
+                        why = f"read nothing at {pos} (file is {have})"
+                        break
                     self.wfile.write(data)
                     pos += len(data)
-        except (OSError, ValueError):                            # the player closed the connection
-            pass
+        except (OSError, ValueError) as e:                       # the player closed the connection
+            why = f"{type(e).__name__}: {e}"
+        if pos <= end:
+            # Written to the log so a later "Demuxing failed" on a saved file can be traced to this side or the player's.
+            try:
+                now = os.path.getsize(path)
+                age = time.time() - os.path.getmtime(path)
+            except OSError:
+                now, age = -1, -1
+            print(f"[youtube] saved-file reply stopped at byte {pos} of {end + 1} (asked {start}-{end}; file {os.path.basename(path)} "
+                  f"is {now} bytes, changed {age:.0f}s ago){': ' + why if why else ''}", file=sys.stderr, flush=True)
 
     def _serve_vod(self, head: bool, url: str, headers: dict):
         """A saved Twitch broadcast's playlist, cut to start `from` seconds in (see core.twitch.cut_vod); its pieces are fetched from Twitch directly."""
