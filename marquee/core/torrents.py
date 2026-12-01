@@ -157,6 +157,28 @@ class Torrent:
             rows = [{"index": i, "name": n.rsplit("/", 1)[-1], "path": n, "size": sz} for i, (n, sz, _) in enumerate(self.files)]
         return sorted(rows, key=lambda r: natural_key(r["path"]))
 
+    def neighbor(self, index: int, delta: int) -> int | None:
+        """The file after (delta 1) or before (delta -1) this one in the list the page shows, or None at either end."""
+        order = [v["index"] for v in self.videos()]
+        if index not in order:
+            return None
+        at = order.index(index) + delta
+        return order[at] if 0 <= at < len(order) else None
+
+    def prefetch(self, index: int) -> None:
+        """Quietly fetch the start and end of another file while this one plays, so it can open at once when it is next.
+        Priority 5: after what is playing (7), before the rest of the file in order (4)."""
+        name, size, offset = self.files[index]
+        first, last = offset // self.piece_len, (offset + max(1, size) - 1) // self.piece_len
+        head = range(first, min(last, first + max(2, HEAD_BYTES // self.piece_len)) + 1)
+        tail = range(max(first, (offset + max(0, size - TAIL_BYTES)) // self.piece_len), last + 1)
+        for p in sorted(set(head) | set(tail)):
+            if not self.h.have_piece(p):
+                try:
+                    self.h.piece_priority(p, 5)
+                except Exception:
+                    pass
+
     def select(self, index: int) -> Selection:
         """Start downloading this file (and only this one), the beginning of it first."""
         name, size, offset = self.files[index]

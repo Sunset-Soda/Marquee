@@ -129,11 +129,28 @@ class TorrentController(QObject):
         t = self._engine.current
         if not t:
             return
-        self._wanted = t.select(index)
+        sel = self._wanted = t.select(index)
         self._phase = "buffering"
         self._opened = False
-        _log(f"playing {self._wanted.name} ({self._wanted.size / 1e6:.0f} MB)")
+        _log(f"playing {sel.name} ({sel.size / 1e6:.0f} MB)")
         self.changed.emit()
+        if sel.buffered():                              # fetched ahead while the last one played: open at once
+            self._opened = True
+            self._phase = "playing"
+            self.changed.emit()
+            self._open_player(sel)
+
+    @Slot(int, result=bool)
+    def step(self, delta: int) -> bool:
+        """Play the next (1) or previous (-1) video in the torrent. False when there is none."""
+        t = self._engine.current
+        if not t or not t.current:
+            return False
+        n = t.neighbor(t.current.index, delta)
+        if n is None:
+            return False
+        self.choose(n)
+        return True
 
     @Slot()
     def replay(self):
@@ -188,3 +205,8 @@ class TorrentController(QObject):
                                 "subDelay": 0.0, "cover": "", "icon": "video-x-generic", "yt": False, "isLive": False, "dvr": False,
                                 "desc": "", "chapters": [], "captions": [], "views": 0, "uploaded": ""}
         self.ready.emit(tid)
+        torrent = self._engine.current
+        if torrent:
+            nxt = torrent.neighbor(t.index, 1)
+            if nxt is not None:
+                torrent.prefetch(nxt)

@@ -54,6 +54,23 @@ class TorrentTests(unittest.TestCase):
         t.wait_metadata(1)
         self.assertEqual([v["name"] for v in t.videos()], ["ep1.mp4", "ep2.mkv", "ep10.mkv"])
 
+    def test_next_and_previous_follow_the_list(self):
+        t, h, _ = make([("S/ep2.mkv", 100), ("S/ep10.mkv", 100), ("S/ep1.mkv", 100), ("S/x.nfo", 1)])
+        t.wait_metadata(1)
+        self.assertEqual(t.neighbor(2, 1), 0)             # ep1 -> ep2
+        self.assertEqual(t.neighbor(0, 1), 1)             # ep2 -> ep10
+        self.assertIsNone(t.neighbor(1, 1))
+        self.assertIsNone(t.neighbor(2, -1))
+
+    def test_the_next_files_start_and_end_are_fetched_ahead(self):
+        t, h, _ = make([("a.mkv", 20_000_000), ("b.mkv", 20_000_000)], pl=1_000_000)
+        t.wait_metadata(1)
+        t.select(0)
+        t.prefetch(1)
+        self.assertEqual(h.prio[20], 5)                   # b starts at piece 20
+        self.assertEqual(h.prio[39], 5)                   # and ends at piece 39
+        self.assertNotIn(30, h.prio)                      # the middle waits its turn
+
     def test_choosing_downloads_only_that_file_and_its_start_first(self):
         t, h, _ = make([("n.nfo", 500), ("a.mkv", 20000), ("b.mkv", 20000)])
         t.wait_metadata(1)
