@@ -1,6 +1,7 @@
 """The Torrents page: open a magnet link or a .torrent file of your own and play it while it downloads. See core/torrents.py."""
 from __future__ import annotations
 
+import sys
 import threading
 import time
 
@@ -10,7 +11,7 @@ from ..core import torrents as tt
 
 
 def _log(msg: str) -> None:
-    print(f"marquee: torrents: {msg}", flush=True)
+    print(f"marquee: torrents: {msg}", file=sys.stderr, flush=True)
 
 
 class TorrentController(QObject):

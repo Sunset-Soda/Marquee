@@ -63,7 +63,7 @@ class TorrentTests(unittest.TestCase):
         self.assertIsNone(t.neighbor(2, -1))
 
     def test_the_next_files_start_and_end_are_fetched_ahead(self):
-        t, h, _ = make([("a.mkv", 20_000_000), ("b.mkv", 20_000_000)], pl=1_000_000)
+        t, h, _ = make([("a.mp4", 20_000_000), ("b.mp4", 20_000_000)], pl=1_000_000)
         t.wait_metadata(1)
         t.select(0)
         t.prefetch(1)
@@ -97,6 +97,14 @@ class TorrentTests(unittest.TestCase):
         self.assertFalse(sel.buffered())
         h.have.update({17, 18, 19})                       # the last 2 MiB
         self.assertTrue(sel.buffered())
+
+    def test_an_mkv_opens_without_its_end(self):
+        t, h, _ = make([("movie.mkv", 20_000_000)], pl=1_000_000)
+        t.wait_metadata(1)
+        sel = t.select(0)
+        h.have.update(range(0, 9))
+        self.assertTrue(sel.buffered())
+        self.assertNotIn(19, h.prio)                      # and the end is not asked for first
 
     def test_wait_returns_when_pieces_arrive(self):
         t, h, _ = make([("movie.mkv", 5000)])

@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 VIDEO = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".flv", ".ogv"}
+TAIL_FIRST = {".mp4", ".m4v", ".mov", ".3gp", ".avi"}   # containers that may keep their index at the end; an .mkv does not
 TAIL_BYTES = 2 * 1024 * 1024           # the end of the file that must have arrived too
 HEAD_BYTES = 8 * 1024 * 1024           # what must have arrived before the player is opened
 AHEAD = 12                             # pieces after the one being read that are asked for urgently
@@ -49,6 +50,10 @@ def natural_key(name: str):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
 
 
+def needs_tail(name: str) -> bool:
+    return Path(name).suffix.lower() in TAIL_FIRST
+
+
 def want_first(h, pieces, urgent_ms: int = 0) -> None:
     """Ask for these pieces before anything else: top priority, plus a deadline (either one may be missing in an old libtorrent)."""
     for n, p in enumerate(pieces):
@@ -75,11 +80,14 @@ class Selection:
         return (self.offset + start) // pl, (self.offset + start + max(1, length) - 1) // pl
 
     def buffered(self) -> bool:
-        """Enough of the beginning and of the end has arrived to open the player (an .mp4 keeps its index at the end, and a
-        player that has to wait for it gives up)."""
+        """Enough of the beginning has arrived to open the player, and the end too for an .mp4 (which may keep its index
+        there, and a player that has to wait for it gives up)."""
         a, b = self._pieces(0, min(self.size, HEAD_BYTES))
-        c, d = self._pieces(max(0, self.size - TAIL_BYTES), min(self.size, TAIL_BYTES))
-        return all(self.t.h.have_piece(p) for p in list(range(a, b + 1)) + list(range(c, d + 1)))
+        need = list(range(a, b + 1))
+        if needs_tail(self.name):
+            c, d = self._pieces(max(0, self.size - TAIL_BYTES), min(self.size, TAIL_BYTES))
+            need += list(range(c, d + 1))
+        return all(self.t.h.have_piece(p) for p in need)
 
     def missing(self) -> str:
         """Which of the pieces needed to open the player have not arrived (for the log)."""
@@ -88,7 +96,8 @@ class Selection:
         h = self.t.h
         mh = [p for p in range(a, b + 1) if not h.have_piece(p)]
         mt = [p for p in range(c, d + 1) if not h.have_piece(p)]
-        return f"start {len(mh)}/{b - a + 1} pieces missing, end {len(mt)}/{d - c + 1} missing"
+        end = f"end {len(mt)}/{d - c + 1} missing" if needs_tail(self.name) else "end not needed"
+        return f"start {len(mh)}/{b - a + 1} pieces missing, {end}"
 
     def have(self, start: int, length: int) -> bool:
         a, b = self._pieces(start, length)
@@ -172,7 +181,7 @@ class Torrent:
         first, last = offset // self.piece_len, (offset + max(1, size) - 1) // self.piece_len
         head = range(first, min(last, first + max(2, HEAD_BYTES // self.piece_len)) + 1)
         tail = range(max(first, (offset + max(0, size - TAIL_BYTES)) // self.piece_len), last + 1)
-        for p in sorted(set(head) | set(tail)):
+        for p in sorted(set(head) | (set(tail) if needs_tail(name) else set())):
             if not self.h.have_piece(p):
                 try:
                     self.h.piece_priority(p, 5)
@@ -196,7 +205,8 @@ class Torrent:
         head = list(range(first, min(last, first + max(2, HEAD_BYTES // self.piece_len)) + 1))
         tail = list(range(max(first, (offset + max(0, size - TAIL_BYTES)) // self.piece_len), last + 1))  # an .mp4 keeps its index here
         want_first(self.h, head)
-        want_first(self.h, [p for p in tail if p not in head], 100)
+        if needs_tail(name):
+            want_first(self.h, [p for p in tail if p not in head], 100)
         return sel
 
     def status(self) -> dict:
