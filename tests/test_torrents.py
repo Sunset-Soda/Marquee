@@ -46,45 +46,53 @@ def make(files, pl=1000):
     return t, h, folder
 
 
-class PickTests(unittest.TestCase):
-    def test_biggest_video(self):
-        self.assertEqual(torrents.pick_video([("a.nfo", 10), ("m.mkv", 500), ("s.mp4", 50), ("x.iso", 9000)]), 1)
-
-    def test_no_video_takes_biggest(self):
-        self.assertEqual(torrents.pick_video([("a.txt", 10), ("b.bin", 20)]), 1)
-
-
 class TorrentTests(unittest.TestCase):
-    def test_only_the_video_is_asked_for_and_the_start_first(self):
-        t, h, _ = make([("n.nfo", 500), ("movie.mkv", 20000)])
-        self.assertTrue(t.wait_metadata(1))
-        self.assertEqual(t.name, "movie.mkv")
-        self.assertEqual(h.prios, [0, 4])
-        self.assertIn(0, h.deadlines)                    # piece 0 is the file's offset 500 // 1000 = 0
-        self.assertIn(20, h.deadlines)                   # the last piece, for an index kept at the end
+    def test_lists_videos_in_episode_order(self):
+        t, h, _ = make([("Show/ep10.mkv", 100), ("Show/ep2.mkv", 100), ("Show/readme.txt", 5), ("Show/ep1.mp4", 100)])
+        t.wait_metadata(1)
+        self.assertEqual([v["name"] for v in t.videos()], ["ep1.mp4", "ep2.mkv", "ep10.mkv"])
+
+    def test_choosing_downloads_only_that_file_and_its_start_first(self):
+        t, h, _ = make([("n.nfo", 500), ("a.mkv", 20000), ("b.mkv", 20000)])
+        t.wait_metadata(1)
+        sel = t.select(2)
+        self.assertEqual(h.prios, [0, 0, 4])
+        self.assertEqual(sel.name, "b.mkv")
+        self.assertIn(20, h.deadlines)                   # b starts at byte 20500: piece 20
+        self.assertIn(40, h.deadlines)                   # its last piece, for an index kept at the end
+
+    def test_switching_files_stops_the_old_one(self):
+        t, h, _ = make([("a.mkv", 5000), ("b.mkv", 5000)])
+        t.wait_metadata(1)
+        first = t.select(0)
+        threading.Timer(0.2, lambda: t.select(1)).start()
+        self.assertFalse(first.wait(0, 100))             # the first file gave up when the second was chosen
 
     def test_wait_returns_when_pieces_arrive(self):
         t, h, _ = make([("movie.mkv", 5000)])
         t.wait_metadata(1)
+        sel = t.select(0)
         threading.Timer(0.2, lambda: h.have.update({0, 1})).start()
-        self.assertTrue(t.wait(0, 1500))
-        self.assertFalse(t.have(2500, 10))
+        self.assertTrue(sel.wait(0, 1500))
+        self.assertFalse(sel.have(2500, 10))
 
     def test_wait_gives_up_when_stopped(self):
         t, h, _ = make([("movie.mkv", 5000)])
         t.wait_metadata(1)
+        sel = t.select(0)
         threading.Timer(0.2, t.stop).start()
-        self.assertFalse(t.wait(0, 100))
+        self.assertFalse(sel.wait(0, 100))
 
     def test_served_bytes_come_only_from_arrived_pieces(self):
         t, h, folder = make([("movie.mkv", 3000)])
         t.wait_metadata(1)
-        data = bytes(range(256)) * 12                     # 3072 bytes; the file is 3000
+        sel = t.select(0)
+        data = bytes(range(256)) * 12
         (folder / "movie.mkv").write_bytes(data[:3000])
         h.have.update({0, 1, 2})
         px = StreamProxy()
         try:
-            url = px.add_file(t.path, t.size, None, t)
+            url = px.add_file(sel.path, sel.size, None, sel)
             req = urllib.request.Request(url, headers={"Range": "bytes=1000-2999"})
             with urllib.request.urlopen(req, timeout=5) as r:
                 self.assertEqual(r.read(), data[1000:3000])

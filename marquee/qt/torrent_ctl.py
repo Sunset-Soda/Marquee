@@ -26,9 +26,11 @@ class TorrentController(QObject):
         self._yt = youtube                  # shares its local stream server
         self._engine = tt.Engine()
         self._token = 0
-        self._phase = "idle"                # idle | metadata | buffering | playing
+        self._phase = "idle"                # idle | metadata | choose | buffering | playing
         self._error = ""
         self._info: dict = {}
+        self._opened = False
+        self._files: list[dict] = []
         self._failed.connect(self._on_failed)
         self._found.connect(self._on_found)
         self._tick.connect(self._on_tick)
@@ -54,6 +56,15 @@ class TorrentController(QObject):
     def info(self):
         return self._info
 
+    @Property("QVariantList", notify=changed)
+    def files(self):
+        return self._files
+
+    @Property(str, notify=changed)
+    def playing(self):
+        t = self._engine.current
+        return t.current.name.rsplit("/", 1)[-1] if t and t.current else ""
+
     # ---- opening -----------------------------------------------------------------------------
     @Slot(str)
     def open(self, text: str):
@@ -63,7 +74,7 @@ class TorrentController(QObject):
             return
         self._token += 1
         token = self._token
-        self._error, self._info, self._phase = "", {}, "metadata"
+        self._error, self._info, self._phase, self._files = "", {}, "metadata", []
         self.changed.emit()
 
         def work():
@@ -85,15 +96,16 @@ class TorrentController(QObject):
                 return
             if token != self._token:
                 return
-            _log(f"playing {t.name} ({t.size / 1e6:.0f} MB)")
+            vids = t.videos()
+            _log(f"{len(vids)} video file(s) in it")
+            self._files = vids
             self._found.emit(token)
-            last = time.time()
+            last = 0.0
             while token == self._token and not t._stop.is_set():
                 if time.time() - last >= 1.0:
                     last = time.time()
-                    self._tick.emit(token, t.status())
-                    if self._phase == "buffering" and t.buffered():
-                        self._tick.emit(token, dict(t.status(), buffered=True))
+                    sel = t.current
+                    self._tick.emit(token, dict(t.status(), buffered=bool(sel and sel.buffered()), sel=sel.index if sel else -1))
                 time.sleep(0.2)
         threading.Thread(target=work, daemon=True).start()
 
@@ -105,14 +117,36 @@ class TorrentController(QObject):
     def stop(self):
         self._token += 1
         self._engine.close()
-        self._phase, self._info, self._error = "idle", {}, ""
+        self._phase, self._info, self._error, self._files = "idle", {}, "", []
+        self.changed.emit()
+
+    @Slot(int)
+    def choose(self, index: int):
+        """Play this file of the torrent (its number from `files`)."""
+        t = self._engine.current
+        if not t:
+            return
+        self._wanted = t.select(index)
+        self._phase = "buffering"
+        self._opened = False
+        _log(f"playing {self._wanted.name} ({self._wanted.size / 1e6:.0f} MB)")
         self.changed.emit()
 
     @Slot()
     def replay(self):
         t = self._engine.current
-        if t and t.name:
-            self._open_player(t)
+        if t and t.current:
+            self._open_player(t.current)
+
+    @Slot()
+    def backToList(self):
+        """Leave the file that is playing; the torrent stays open so another can be chosen."""
+        t = self._engine.current
+        if t and t.current:
+            t.current.stop()
+            t.current = None
+        self._phase = "choose"
+        self.changed.emit()
 
     # ---- results (UI thread) ------------------------------------------------------------------
     def _on_failed(self, token: int, message: str):
@@ -125,19 +159,21 @@ class TorrentController(QObject):
     def _on_found(self, token: int):
         if token != self._token:
             return
-        self._phase = "buffering"
+        self._phase = "choose"
         self.changed.emit()
 
     def _on_tick(self, token: int, st: dict):
         if token != self._token:
             return
         t = self._engine.current
-        self._info = {"name": st.get("name", ""), "size": st.get("size", 0), "peers": st.get("peers", 0),
-                      "down": st.get("down", 0.0), "progress": st.get("progress", 0.0), "state": st.get("state", "")}
-        if st.get("buffered") and self._phase == "buffering" and t:
+        self._info = {"peers": st.get("peers", 0), "down": st.get("down", 0.0), "progress": st.get("progress", 0.0),
+                      "state": st.get("state", "")}
+        if st.get("buffered") and self._phase == "buffering" and t and t.current and t.current.index == st.get("sel") \
+                and not self._opened:
+            self._opened = True
             self._phase = "playing"
             self.changed.emit()
-            self._open_player(t)
+            self._open_player(t.current)
             return
         self.changed.emit()
 

@@ -37,7 +37,7 @@ Kirigami.Page {
         QQC2.Label {
             Layout.fillWidth: true
             wrapMode: Text.Wordwrap
-            text: "Open a magnet link or a .torrent file of your own. The biggest video in it plays while it downloads. " +
+            text: "Open a magnet link or a .torrent file of your own. You pick a video from the list and it plays while it downloads; the others aren’t downloaded. " +
                   "What it downloads is deleted when you stop or close it."
             opacity: 0.8
         }
@@ -63,10 +63,12 @@ Kirigami.Page {
                 Layout.fillWidth: true
                 elide: Text.ElideMiddle
                 font.bold: true
-                text: torrents.phase === "metadata" ? "Looking for the torrent…" : (torrents.info.name || "")
+                text: torrents.phase === "metadata" ? "Looking for the torrent…"
+                      : (torrents.phase === "choose" ? "Pick one to play" : torrents.playing)
             }
             QQC2.ProgressBar {
                 Layout.fillWidth: true
+                visible: torrents.phase !== "choose"
                 indeterminate: torrents.phase === "metadata"
                 value: torrents.info.progress || 0
             }
@@ -74,12 +76,33 @@ Kirigami.Page {
                 Layout.fillWidth: true
                 opacity: 0.8
                 text: torrents.phase === "metadata" ? "Finding people who share it…"
-                      : (torrents.phase === "buffering" ? "Getting the start of the video… " : "") +
-                        Math.round((torrents.info.progress || 0) * 100) + "%  ·  " + pg.speed(torrents.info.down || 0) +
-                        "  ·  " + (torrents.info.peers || 0) + " peers"
+                      : (torrents.phase === "buffering" ? "Getting the start of the video…  " : "") +
+                        pg.speed(torrents.info.down || 0) + "  ·  " + (torrents.info.peers || 0) + " peers"
+            }
+
+            // every video in the torrent: click one and only that one downloads
+            QQC2.ScrollView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(pg.height * 0.5, Kirigami.Units.gridUnit * 20)
+                visible: torrents.phase !== "metadata"
+                ListView {
+                    id: list
+                    clip: true
+                    model: torrents.files
+                    delegate: QQC2.ItemDelegate {
+                        width: ListView.view.width
+                        highlighted: torrents.playing === modelData.name
+                        onClicked: torrents.choose(modelData.index)
+                        contentItem: RowLayout {
+                            QQC2.Label { text: modelData.name; Layout.fillWidth: true; elide: Text.ElideMiddle }
+                            QQC2.Label { text: (modelData.size / 1048576).toFixed(0) + " MB"; opacity: 0.7 }
+                        }
+                    }
+                }
             }
             RowLayout {
                 QQC2.Button { text: "Play again"; visible: torrents.phase === "playing"; onClicked: torrents.replay() }
+                QQC2.Button { text: "Choose another"; visible: torrents.phase === "playing" || torrents.phase === "buffering"; onClicked: torrents.backToList() }
                 QQC2.Button { text: "Stop"; onClicked: torrents.stop() }
             }
         }

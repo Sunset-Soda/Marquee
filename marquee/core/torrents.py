@@ -1,4 +1,4 @@
-"""Play your own torrents while they download: a magnet link or a .torrent file, the biggest video in it, read in order.
+"""Play your own torrents while they download: a magnet link or a .torrent file, the video you pick from it, read in order.
 
 This is a plain client (no search, no site lists). It needs the libtorrent Python bindings
 (Arch/CachyOS: `sudo pacman -S libtorrent-rasterbar`; Debian/Ubuntu: `python3-libtorrent`; Fedora: `rb_libtorrent-python3`).
@@ -39,36 +39,67 @@ def torrent_dir() -> Path:
     return base
 
 
-def pick_video(files: list[tuple[str, int]]) -> int:
-    """The index of the file to play: the biggest video, else the biggest file."""
-    best, best_size = -1, -1
-    for i, (name, size) in enumerate(files):
-        if Path(name).suffix.lower() in VIDEO and size > best_size:
-            best, best_size = i, size
-    if best >= 0:
-        return best
-    return max(range(len(files)), key=lambda i: files[i][1]) if files else -1
-
-
 def _log(msg: str) -> None:
     print(f"[torrent] {msg}", file=sys.stderr, flush=True)
 
 
+def natural_key(name: str):
+    import re
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
+
+
+class Selection:
+    """One file of a torrent being played: what the local server asks (`wait`) before it reads a stretch of that file."""
+
+    def __init__(self, torrent: "Torrent", index: int, name: str, size: int, offset: int):
+        self.t, self.index, self.name, self.size, self.offset = torrent, index, name, size, offset
+        self.path = str(torrent.folder / name)
+        self._stop = threading.Event()
+
+    def _pieces(self, start: int, length: int) -> tuple[int, int]:
+        pl = self.t.piece_len
+        return (self.offset + start) // pl, (self.offset + start + max(1, length) - 1) // pl
+
+    def buffered(self) -> bool:
+        """Enough of the beginning has arrived to open the player."""
+        a, b = self._pieces(0, min(self.size, HEAD_BYTES))
+        return all(self.t.h.have_piece(p) for p in range(a, b + 1))
+
+    def have(self, start: int, length: int) -> bool:
+        a, b = self._pieces(start, length)
+        return all(self.t.h.have_piece(p) for p in range(a, b + 1))
+
+    def wait(self, start: int, length: int) -> bool:
+        """Block until bytes start..start+length of the file have arrived, asking for them (and what follows) first.
+        False if this file or the torrent was stopped while waiting."""
+        h = self.t.h
+        a, b = self._pieces(start, length)
+        last = (self.offset + self.size - 1) // self.t.piece_len
+        for n, p in enumerate(range(a, min(last, b + AHEAD) + 1)):
+            if not h.have_piece(p):
+                h.set_piece_deadline(p, 40 * n)
+        while not (self._stop.is_set() or self.t._stop.is_set()):
+            if all(h.have_piece(p) for p in range(a, b + 1)):
+                return True
+            time.sleep(0.05)
+        return False
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
 class Torrent:
-    """One torrent being played. `handle` is a libtorrent torrent_handle (anything with the same few methods works in tests)."""
+    """One torrent: its videos are listed, you pick one, and only that one downloads.
+    `handle` is a libtorrent torrent_handle (anything with the same few methods works in tests)."""
 
     def __init__(self, lt, session, handle, folder: Path):
         self.lt, self.session, self.h, self.folder = lt, session, handle, folder
-        self.index = -1
-        self.name = ""
-        self.size = 0
-        self.offset = 0                  # where the chosen file starts, counted over the whole torrent
         self.piece_len = 1
-        self.path = ""
+        self.files: list[tuple[str, int, int]] = []     # (name, size, offset) for every file in the torrent
+        self.current: Selection | None = None
         self._stop = threading.Event()
-        self.error = ""
 
-    # ---- setting up -----------------------------------------------------------------
+    # ---- the file list ----------------------------------------------------------------
     def wait_metadata(self, timeout: float = 180.0) -> bool:
         end = time.time() + timeout
         while time.time() < end and not self._stop.is_set():
@@ -84,66 +115,43 @@ class Torrent:
     def _read_info(self) -> None:
         ti = self._info()
         fs = ti.files()
-        files = [(fs.file_path(i), fs.file_size(i)) for i in range(fs.num_files())]
-        self.index = pick_video(files)
-        if self.index < 0:
-            raise RuntimeError("That torrent has no files in it.")
-        self.name, self.size = files[self.index]
-        self.offset = fs.file_offset(self.index)
+        self.files = [(fs.file_path(i), fs.file_size(i), fs.file_offset(i)) for i in range(fs.num_files())]
         self.piece_len = max(1, ti.piece_length())
-        self.path = str(self.folder / self.name)
-        prios = [0] * len(files)
-        prios[self.index] = 4                          # skip every other file in the torrent
+        if not self.files:
+            raise RuntimeError("That torrent has no files in it.")
+
+    def videos(self) -> list[dict]:
+        """The videos in the torrent, in natural order (episode 2 before episode 10). Every file when none is a video."""
+        rows = [{"index": i, "name": n.rsplit("/", 1)[-1], "path": n, "size": sz}
+                for i, (n, sz, _) in enumerate(self.files) if Path(n).suffix.lower() in VIDEO]
+        if not rows:
+            rows = [{"index": i, "name": n.rsplit("/", 1)[-1], "path": n, "size": sz} for i, (n, sz, _) in enumerate(self.files)]
+        return sorted(rows, key=lambda r: natural_key(r["path"]))
+
+    def select(self, index: int) -> Selection:
+        """Start downloading this file (and only this one), the beginning of it first."""
+        name, size, offset = self.files[index]
+        if self.current:
+            self.current.stop()
+        prios = [0] * len(self.files)
+        prios[index] = 4
         self.h.prioritize_files(prios)
         try:
             self.h.set_flags(self.lt.torrent_flags.sequential_download)
         except Exception:
             pass
-        last = (self.offset + self.size - 1) // self.piece_len
-        first = self.offset // self.piece_len
+        sel = self.current = Selection(self, index, name, size, offset)
+        first, last = offset // self.piece_len, (offset + max(1, size) - 1) // self.piece_len
         for n, p in enumerate(range(first, min(last, first + max(2, HEAD_BYTES // self.piece_len)) + 1)):
             self.h.set_piece_deadline(p, 50 * n)
         self.h.set_piece_deadline(last, 100)           # an .mp4 may keep its index at the end
-
-    # ---- reading ------------------------------------------------------------------------
-    def _pieces(self, start: int, length: int) -> tuple[int, int]:
-        a = (self.offset + start) // self.piece_len
-        b = (self.offset + start + max(1, length) - 1) // self.piece_len
-        return a, b
-
-    def buffered(self) -> bool:
-        """Enough of the beginning has arrived to open the player."""
-        a, b = self._pieces(0, min(self.size, HEAD_BYTES))
-        return all(self.h.have_piece(p) for p in range(a, b + 1))
-
-    def have(self, start: int, length: int) -> bool:
-        a, b = self._pieces(start, length)
-        return all(self.h.have_piece(p) for p in range(a, b + 1))
-
-    def wait(self, start: int, length: int) -> bool:
-        """Block until bytes start..start+length of the file have arrived, asking for them (and what follows) first.
-        False if the torrent was stopped while waiting."""
-        a, b = self._pieces(start, length)
-        last = (self.offset + self.size - 1) // self.piece_len
-        for n, p in enumerate(range(a, min(last, b + AHEAD) + 1)):
-            if not self.h.have_piece(p):
-                self.h.set_piece_deadline(p, 40 * n)
-        while not self._stop.is_set():
-            if all(self.h.have_piece(p) for p in range(a, b + 1)):
-                return True
-            time.sleep(0.05)
-        return False
+        return sel
 
     def status(self) -> dict:
         s = self.h.status()
-        done = 0
-        try:
-            done = self.size * float(s.progress) if s.progress is not None else 0
-        except Exception:
-            pass
         return {"state": str(getattr(s, "state", "")), "peers": int(getattr(s, "num_peers", 0)),
                 "down": float(getattr(s, "download_rate", 0.0)), "up": float(getattr(s, "upload_rate", 0.0)),
-                "progress": float(getattr(s, "progress", 0.0)), "name": self.name, "size": self.size, "done": done}
+                "progress": float(getattr(s, "progress", 0.0))}
 
     def stop(self, delete: bool = True) -> None:
         self._stop.set()
