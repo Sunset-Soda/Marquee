@@ -49,6 +49,19 @@ def natural_key(name: str):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
 
 
+def want_first(h, pieces, urgent_ms: int = 0) -> None:
+    """Ask for these pieces before anything else: top priority, plus a deadline (either one may be missing in an old libtorrent)."""
+    for n, p in enumerate(pieces):
+        try:
+            h.piece_priority(p, 7)
+        except Exception:
+            pass
+        try:
+            h.set_piece_deadline(p, urgent_ms + 40 * n)
+        except Exception:
+            pass
+
+
 class Selection:
     """One file of a torrent being played: what the local server asks (`wait`) before it reads a stretch of that file."""
 
@@ -68,6 +81,15 @@ class Selection:
         c, d = self._pieces(max(0, self.size - TAIL_BYTES), min(self.size, TAIL_BYTES))
         return all(self.t.h.have_piece(p) for p in list(range(a, b + 1)) + list(range(c, d + 1)))
 
+    def missing(self) -> str:
+        """Which of the pieces needed to open the player have not arrived (for the log)."""
+        a, b = self._pieces(0, min(self.size, HEAD_BYTES))
+        c, d = self._pieces(max(0, self.size - TAIL_BYTES), min(self.size, TAIL_BYTES))
+        h = self.t.h
+        mh = [p for p in range(a, b + 1) if not h.have_piece(p)]
+        mt = [p for p in range(c, d + 1) if not h.have_piece(p)]
+        return f"start {len(mh)}/{b - a + 1} pieces missing, end {len(mt)}/{d - c + 1} missing"
+
     def have(self, start: int, length: int) -> bool:
         a, b = self._pieces(start, length)
         return all(self.t.h.have_piece(p) for p in range(a, b + 1))
@@ -78,9 +100,7 @@ class Selection:
         h = self.t.h
         a, b = self._pieces(start, length)
         last = (self.offset + self.size - 1) // self.t.piece_len
-        for n, p in enumerate(range(a, min(last, b + AHEAD) + 1)):
-            if not h.have_piece(p):
-                h.set_piece_deadline(p, 40 * n)
+        want_first(h, [p for p in range(a, min(last, b + AHEAD) + 1) if not h.have_piece(p)])
         began, said = time.time(), 0.0
         while not (self._stop.is_set() or self.t._stop.is_set()):
             if all(h.have_piece(p) for p in range(a, b + 1)):
@@ -151,10 +171,10 @@ class Torrent:
             pass
         sel = self.current = Selection(self, index, name, size, offset)
         first, last = offset // self.piece_len, (offset + max(1, size) - 1) // self.piece_len
-        for n, p in enumerate(range(first, min(last, first + max(2, HEAD_BYTES // self.piece_len)) + 1)):
-            self.h.set_piece_deadline(p, 50 * n)
-        for n, p in enumerate(range(max(first, (offset + max(0, size - TAIL_BYTES)) // self.piece_len), last + 1)):
-            self.h.set_piece_deadline(p, 100 + 20 * n)  # an .mp4 may keep its index at the end
+        head = list(range(first, min(last, first + max(2, HEAD_BYTES // self.piece_len)) + 1))
+        tail = list(range(max(first, (offset + max(0, size - TAIL_BYTES)) // self.piece_len), last + 1))  # an .mp4 keeps its index here
+        want_first(self.h, head)
+        want_first(self.h, [p for p in tail if p not in head], 100)
         return sel
 
     def status(self) -> dict:

@@ -105,7 +105,10 @@ class TorrentController(QObject):
                 if time.time() - last >= 1.0:
                     last = time.time()
                     sel = t.current
-                    self._tick.emit(token, dict(t.status(), buffered=bool(sel and sel.buffered()), sel=sel.index if sel else -1))
+                    ok = bool(sel and sel.buffered())
+                    self._tick.emit(token, dict(t.status(), buffered=ok, sel=sel.index if sel else -1))
+                    if sel and not ok and self._phase == "buffering":
+                        _log(f"getting the start and end of {sel.name.rsplit('/', 1)[-1]}: {sel.missing()}")
                 time.sleep(0.2)
         threading.Thread(target=work, daemon=True).start()
 

@@ -26,6 +26,7 @@ class FakeHandle:
         self.fs, self.pl = FakeFiles(files), piece_len
         self.have = set()
         self.deadlines = {}
+        self.prio = {}
         self.prios = None
         self.meta = True
 
@@ -34,6 +35,7 @@ class FakeHandle:
     def prioritize_files(self, p): self.prios = p
     def set_flags(self, f): pass
     def set_piece_deadline(self, p, ms): self.deadlines[p] = ms
+    def piece_priority(self, p, v): self.prio[p] = v
     def have_piece(self, p): return p in self.have
 
 
@@ -60,6 +62,8 @@ class TorrentTests(unittest.TestCase):
         self.assertEqual(sel.name, "b.mkv")
         self.assertIn(20, h.deadlines)                   # b starts at byte 20500: piece 20
         self.assertIn(40, h.deadlines)                   # its last piece, for an index kept at the end
+        self.assertEqual(h.prio[40], 7)                  # and asked for before everything else
+        self.assertEqual(h.prio[20], 7)
 
     def test_switching_files_stops_the_old_one(self):
         t, h, _ = make([("a.mkv", 5000), ("b.mkv", 5000)])
