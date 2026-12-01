@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 VIDEO = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".flv", ".ogv"}
+TAIL_BYTES = 2 * 1024 * 1024           # the end of the file that must have arrived too
 HEAD_BYTES = 8 * 1024 * 1024           # what must have arrived before the player is opened
 AHEAD = 12                             # pieces after the one being read that are asked for urgently
 INSTALL_HINT = ("Torrents need the libtorrent Python bindings. On Arch/CachyOS: sudo pacman -S libtorrent-rasterbar "
@@ -61,9 +62,11 @@ class Selection:
         return (self.offset + start) // pl, (self.offset + start + max(1, length) - 1) // pl
 
     def buffered(self) -> bool:
-        """Enough of the beginning has arrived to open the player."""
+        """Enough of the beginning and of the end has arrived to open the player (an .mp4 keeps its index at the end, and a
+        player that has to wait for it gives up)."""
         a, b = self._pieces(0, min(self.size, HEAD_BYTES))
-        return all(self.t.h.have_piece(p) for p in range(a, b + 1))
+        c, d = self._pieces(max(0, self.size - TAIL_BYTES), min(self.size, TAIL_BYTES))
+        return all(self.t.h.have_piece(p) for p in list(range(a, b + 1)) + list(range(c, d + 1)))
 
     def have(self, start: int, length: int) -> bool:
         a, b = self._pieces(start, length)
@@ -78,9 +81,15 @@ class Selection:
         for n, p in enumerate(range(a, min(last, b + AHEAD) + 1)):
             if not h.have_piece(p):
                 h.set_piece_deadline(p, 40 * n)
+        began, said = time.time(), 0.0
         while not (self._stop.is_set() or self.t._stop.is_set()):
             if all(h.have_piece(p) for p in range(a, b + 1)):
                 return True
+            if time.time() - began > 3 and time.time() - said > 5:
+                said = time.time()
+                missing = [p for p in range(a, b + 1) if not h.have_piece(p)]
+                _log(f"waiting {time.time() - began:.0f}s for byte {start} of {self.name.rsplit('/', 1)[-1]}: "
+                     f"{len(missing)} piece(s) missing, from {missing[0]}")
             time.sleep(0.05)
         return False
 
@@ -144,7 +153,8 @@ class Torrent:
         first, last = offset // self.piece_len, (offset + max(1, size) - 1) // self.piece_len
         for n, p in enumerate(range(first, min(last, first + max(2, HEAD_BYTES // self.piece_len)) + 1)):
             self.h.set_piece_deadline(p, 50 * n)
-        self.h.set_piece_deadline(last, 100)           # an .mp4 may keep its index at the end
+        for n, p in enumerate(range(max(first, (offset + max(0, size - TAIL_BYTES)) // self.piece_len), last + 1)):
+            self.h.set_piece_deadline(p, 100 + 20 * n)  # an .mp4 may keep its index at the end
         return sel
 
     def status(self) -> dict:

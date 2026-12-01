@@ -68,6 +68,15 @@ class TorrentTests(unittest.TestCase):
         threading.Timer(0.2, lambda: t.select(1)).start()
         self.assertFalse(first.wait(0, 100))             # the first file gave up when the second was chosen
 
+    def test_the_player_is_not_opened_until_the_end_has_arrived_too(self):
+        t, h, _ = make([("movie.mp4", 20_000_000)], pl=1_000_000)
+        t.wait_metadata(1)
+        sel = t.select(0)
+        h.have.update(range(0, 9))                        # the start (8 MB and a bit) is there
+        self.assertFalse(sel.buffered())
+        h.have.update({17, 18, 19})                       # the last 2 MiB
+        self.assertTrue(sel.buffered())
+
     def test_wait_returns_when_pieces_arrive(self):
         t, h, _ = make([("movie.mkv", 5000)])
         t.wait_metadata(1)
