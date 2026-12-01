@@ -108,7 +108,8 @@ Kirigami.ApplicationWindow {
     property bool shortsActive: false
     property bool podcastsActive: false
     property bool twitchActive: false
-    readonly property bool inLibrary: !liveActive && !youtubeActive && !ytmusicActive && !shortsActive && !podcastsActive && !twitchActive
+    property bool torrentsActive: false
+    readonly property bool inLibrary: !liveActive && !youtubeActive && !ytmusicActive && !shortsActive && !podcastsActive && !twitchActive && !torrentsActive
     // The channel playing in the small preview box on the Live TV page ("" = none). Set when you leave a live
     // channel with Back or Guide, so it carries on while you look for another.
     property string pipId: ""
@@ -122,6 +123,7 @@ Kirigami.ApplicationWindow {
         shortsActive = false
         podcastsActive = false
         twitchActive = false
+        torrentsActive = false
     }
     function showYoutube() {
         pipId = ""
@@ -133,11 +135,13 @@ Kirigami.ApplicationWindow {
         shortsActive = false
         podcastsActive = false
         twitchActive = false
+        torrentsActive = false
         liveActive = false
         ytmusicActive = false
         shortsActive = false
         podcastsActive = false
         twitchActive = false
+        torrentsActive = false
     }
     function showYtMusic() {
         pipId = ""
@@ -149,6 +153,7 @@ Kirigami.ApplicationWindow {
         shortsActive = false
         podcastsActive = false
         twitchActive = false
+        torrentsActive = false
         youtubeActive = false
         liveActive = false
     }
@@ -161,6 +166,7 @@ Kirigami.ApplicationWindow {
         shortsActive = true
         podcastsActive = false
         twitchActive = false
+        torrentsActive = false
         ytmusicActive = false
         youtubeActive = false
         liveActive = false
@@ -178,6 +184,20 @@ Kirigami.ApplicationWindow {
         youtubeActive = false
         liveActive = false
     }
+    function showTorrents() {
+        pipId = ""
+        liveEngine.stop()
+        leavePlayer()
+        if (torrentsActive) return
+        pageStack.replace(Qt.resolvedUrl("TorrentPage.qml"), { music: musicEngine, pod: podEngine })
+        torrentsActive = true
+        twitchActive = false
+        podcastsActive = false
+        shortsActive = false
+        ytmusicActive = false
+        youtubeActive = false
+        liveActive = false
+    }
     function showPodcasts() {
         pipId = ""
         liveEngine.stop()
@@ -186,6 +206,7 @@ Kirigami.ApplicationWindow {
         pageStack.replace(Qt.resolvedUrl("PodcastsPage.qml"), { music: musicEngine, pod: podEngine, win: root })
         podcastsActive = true
         twitchActive = false
+        torrentsActive = false
         shortsActive = false
         ytmusicActive = false
         youtubeActive = false
@@ -210,6 +231,7 @@ Kirigami.ApplicationWindow {
         shortsActive = false
         podcastsActive = false
         twitchActive = false
+        torrentsActive = false
     }
     function playLive(channelId) {
         pipId = ""
@@ -383,6 +405,25 @@ Kirigami.ApplicationWindow {
                 QQC2.Label { text: "Twitch"; Layout.fillWidth: true; elide: Text.ElideRight }
             }
         }
+        QQC2.ItemDelegate {
+            Layout.fillWidth: true
+            highlighted: root.torrentsActive
+            onClicked: {
+                root.showTorrents()
+                if (drawer.modal) drawer.close()
+            }
+            contentItem: RowLayout {
+                spacing: Kirigami.Units.largeSpacing
+                Kirigami.Icon {
+                    source: Qt.resolvedUrl("torrent.svg")
+                    isMask: true
+                    color: Kirigami.Theme.textColor
+                    implicitWidth: Kirigami.Units.iconSizes.smallMedium
+                    implicitHeight: Kirigami.Units.iconSizes.smallMedium
+                }
+                QQC2.Label { text: "Torrents"; Layout.fillWidth: true; elide: Text.ElideRight }
+            }
+        }
         Item { Layout.fillHeight: true }
     }
 
@@ -394,6 +435,17 @@ Kirigami.ApplicationWindow {
 
     Connections {
         target: youtube
+        function onReady(id) {
+            podEngine.pause()
+            musicEngine.stop()
+            liveEngine.stop()
+            if (pageStack.depth > 1) pageStack.pop()
+            pageStack.push(Qt.resolvedUrl("PlayerPage.qml"), { itemId: id, music: musicEngine, live: liveEngine })
+        }
+    }
+
+    Connections {
+        target: torrents
         function onReady(id) {
             podEngine.pause()
             musicEngine.stop()

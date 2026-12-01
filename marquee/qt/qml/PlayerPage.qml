@@ -247,6 +247,7 @@ Kirigami.Page {
     }
     function step(delta) {
         if (!isVideo) { if (delta > 0) music.next(false); else music.previous(); return true }
+        if (itemId.indexOf("tt:") === 0) return torrents.step(delta)       // the next video in a torrent
         var n = marquee.neighbor(itemId, delta)
         if (n.indexOf("yt:") === 0) { youtube.play(n.substring(3)); return true }     // next in a YouTube playlist
         if (n !== "") { load(n); return true }
