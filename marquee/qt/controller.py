@@ -564,7 +564,7 @@ class Controller(QObject):
     def itemInfo(self, item_id: str):
         if item_id.startswith("live:"):
             return self._live_info(item_id[5:])
-        if item_id.startswith(("yt:", "ytm:")):
+        if item_id.startswith(("yt:", "ytm:", "tt:")):
             return self.yt_info.get(item_id, {})
         it = self.lib.by_id(item_id)
         if not it:

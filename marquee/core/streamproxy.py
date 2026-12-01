@@ -193,7 +193,7 @@ class _Handler(BaseHTTPRequestHandler):
         h["Range"] = f"bytes={a}-{b}"
         return open_stream(url, h, 600)          # a throttled chunk can take a while; the player gives up long before this
 
-    def _serve_file(self, head: bool, path: str, size: int, proc):
+    def _serve_file(self, head: bool, path: str, size: int, proc, gate=None):
         """A file yt-dlp is still writing: serve what is there, and wait for the rest when the player asks ahead."""
         import os
         import time
@@ -212,8 +212,12 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        print(f"[youtube] saved-file request {start}-{end} of {total} ({os.path.basename(path)}, changed "
-              f"{time.time() - os.path.getmtime(path):.0f}s ago)", file=sys.stderr, flush=True)
+        try:
+            changed = f"{time.time() - os.path.getmtime(path):.0f}s ago"
+        except OSError:
+            changed = "not written yet"
+        print(f"[youtube] saved-file request {start}-{end} of {total} ({os.path.basename(path)}, changed {changed})",
+              file=sys.stderr, flush=True)
         self.send_response(206 if asked else 200)
         self.send_header("Content-Type", "video/mp4")
         self.send_header("Accept-Ranges", "bytes")
@@ -225,9 +229,15 @@ class _Handler(BaseHTTPRequestHandler):
             return
         pos = start
         why = ""
+        f = None
         try:
-            with open(path, "rb") as f:
-                while pos <= end:
+            while pos <= end:
+                if gate is not None:                             # a torrent: only what has arrived and been checked is read
+                    if not gate.wait(pos, min(64 * 1024, end - pos + 1)):
+                        why = "the torrent was stopped"
+                        break
+                    have = end + 1
+                else:
                     have = os.path.getsize(path)
                     if have <= pos:
                         if proc is not None and proc.poll() is not None and os.path.getsize(path) <= pos:
@@ -235,15 +245,20 @@ class _Handler(BaseHTTPRequestHandler):
                             break                                # yt-dlp is done (or failed) and there is no more
                         time.sleep(0.05)
                         continue
-                    f.seek(pos)
-                    data = f.read(min(64 * 1024, have - pos, end - pos + 1))
-                    if not data:
-                        why = f"read nothing at {pos} (file is {have})"
-                        break
-                    self.wfile.write(data)
-                    pos += len(data)
+                if f is None:
+                    f = open(path, "rb")
+                f.seek(pos)
+                data = f.read(min(64 * 1024, have - pos, end - pos + 1))
+                if not data:
+                    why = f"read nothing at {pos} (file is {have})"
+                    break
+                self.wfile.write(data)
+                pos += len(data)
         except (OSError, ValueError) as e:                       # the player closed the connection
             why = f"{type(e).__name__}: {e}"
+        finally:
+            if f is not None:
+                f.close()
         if pos <= end:
             # Written to the log so a later "Demuxing failed" on a saved file can be traced to this side or the player's.
             try:
@@ -759,7 +774,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         if entry[0] == "file":
-            self._serve_file(head, entry[1], entry[2], entry[3])
+            self._serve_file(head, entry[1], entry[2], entry[3], entry[4] if len(entry) > 4 else None)
             return
         if entry[0] == "hls":
             self._serve_hls(head, entry[1], entry[2], entry[3])
@@ -938,12 +953,13 @@ class StreamProxy:
             s.live_refresh[token] = {"fn": refresh, "every": every, "last": time.monotonic(), "busy": False}   # type: ignore[attr-defined]
         return f"http://127.0.0.1:{s.server_address[1]}/{token}"
 
-    def add_file(self, path: str, size: int = 0, proc=None) -> str:
-        """The local address that plays a file that may still be growing (size = its final size, if known)."""
+    def add_file(self, path: str, size: int = 0, proc=None, gate=None) -> str:
+        """The local address that plays a file that may still be growing (size = its final size, if known).
+        `gate` (a torrent) has wait(start, length), which returns once those bytes have arrived."""
         s = self._start()
         self._n += 1
         token = f"s{self._n}"
-        s.entries[token] = ("file", path, size, proc)            # type: ignore[attr-defined]
+        s.entries[token] = ("file", path, size, proc, gate)      # type: ignore[attr-defined]
         return f"http://127.0.0.1:{s.server_address[1]}/{token}"
 
     def retimed(self, local_url: str) -> str:

@@ -26,6 +26,7 @@ def run(files: list[str], qt_args: list[str], dt: Desktop) -> int:
     from .controller import Controller
     from .youtube_ctl import YoutubeController
     from .shorts_ctl import ShortsController
+    from .torrent_ctl import TorrentController
     from .podcasts_ctl import PodcastsController
     from .twitch_ctl import TwitchController
     from .updater_ctl import UpdaterController
@@ -86,6 +87,8 @@ def run(files: list[str], qt_args: list[str], dt: Desktop) -> int:
     engine.rootContext().setContextProperty("podcasts", podcasts)
     twitch = TwitchController(youtube)
     engine.rootContext().setContextProperty("twitch", twitch)
+    torrents = TorrentController(controller, youtube)
+    engine.rootContext().setContextProperty("torrents", torrents)
     updates = UpdaterController(controller)
     engine.rootContext().setContextProperty("updater", updates)
     engine.rootContext().setContextProperty("desktopName", dt.label)
