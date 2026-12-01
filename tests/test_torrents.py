@@ -106,6 +106,21 @@ class TorrentTests(unittest.TestCase):
         self.assertTrue(sel.buffered())
         self.assertNotIn(19, h.prio)                      # and the end is not asked for first
 
+    def test_an_mp4_with_its_index_up_front_opens_without_its_end(self):
+        def box(kind, body=b""):
+            return (8 + len(body)).to_bytes(4, "big") + kind + body
+        up_front = box(b"ftyp", b"isom" * 4) + box(b"moov", b"x" * 100) + box(b"mdat", b"y" * 1000)
+        at_end = box(b"ftyp", b"isom" * 4) + box(b"mdat", b"y" * 1000) + box(b"moov", b"x" * 100)
+        for data, tail_needed in ((up_front, False), (at_end, True)):
+            t, h, folder = make([("movie.mp4", 20_000_000)], pl=1_000_000)
+            t.wait_metadata(1)
+            sel = t.select(0)
+            (folder / "movie.mp4").write_bytes(data)
+            h.have.update(range(0, 9))                    # only the start has arrived
+            self.assertEqual(sel.buffered(), not tail_needed)
+            h.have.update({17, 18, 19})
+            self.assertTrue(sel.buffered())
+
     def test_wait_returns_when_pieces_arrive(self):
         t, h, _ = make([("movie.mkv", 5000)])
         t.wait_metadata(1)

@@ -14,7 +14,8 @@ import time
 from pathlib import Path
 
 VIDEO = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".flv", ".ogv"}
-TAIL_FIRST = {".mp4", ".m4v", ".mov", ".3gp", ".avi"}   # containers that may keep their index at the end; an .mkv does not
+ISO_BASE = {".mp4", ".m4v", ".mov", ".3gp"}            # keep their index (the "moov" box) at the front or at the end: look and see
+TAIL_FIRST = ISO_BASE | {".avi"}                       # containers that may need the end of the file; mkv, webm, ts, mpg, flv, wmv do not
 TAIL_BYTES = 2 * 1024 * 1024           # the end of the file that must have arrived too
 HEAD_BYTES = 8 * 1024 * 1024           # what must have arrived before the player is opened
 AHEAD = 12                             # pieces after the one being read that are asked for urgently
@@ -50,8 +51,34 @@ def natural_key(name: str):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
 
 
-def needs_tail(name: str) -> bool:
+def may_need_tail(name: str) -> bool:
     return Path(name).suffix.lower() in TAIL_FIRST
+
+
+def moov_first(path: str) -> bool:
+    """For an MP4-style file whose start has arrived: is the index ("moov") before the video data ("mdat")? Then a player can
+    open it without the end of the file. False when it is after it, or when this can't be told (then the end is waited for)."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(1 << 20)
+    except OSError:
+        return False
+    pos = 0
+    while pos + 8 <= len(data):
+        size = int.from_bytes(data[pos:pos + 4], "big")
+        kind = data[pos + 4:pos + 8]
+        if kind == b"moov":
+            return True
+        if kind == b"mdat" or size == 0:
+            return False
+        if size == 1:
+            if pos + 16 > len(data):
+                return False
+            size = int.from_bytes(data[pos + 8:pos + 16], "big")
+        if size < 8:
+            return False
+        pos += size
+    return False
 
 
 def want_first(h, pieces, urgent_ms: int = 0) -> None:
@@ -74,6 +101,16 @@ class Selection:
         self.t, self.index, self.name, self.size, self.offset = torrent, index, name, size, offset
         self.path = str(torrent.folder / name)
         self._stop = threading.Event()
+        self._front: bool | None = None                  # for an MP4-style file: is its index at the front?
+
+    def needs_tail(self) -> bool:
+        """Must the end of the file be here before the player opens? (Call once the start has arrived.)"""
+        ext = Path(self.name).suffix.lower()
+        if ext in ISO_BASE:
+            if self._front is None:
+                self._front = moov_first(self.path)
+            return not self._front
+        return ext in TAIL_FIRST
 
     def _pieces(self, start: int, length: int) -> tuple[int, int]:
         pl = self.t.piece_len
@@ -83,11 +120,12 @@ class Selection:
         """Enough of the beginning has arrived to open the player, and the end too for an .mp4 (which may keep its index
         there, and a player that has to wait for it gives up)."""
         a, b = self._pieces(0, min(self.size, HEAD_BYTES))
-        need = list(range(a, b + 1))
-        if needs_tail(self.name):
+        if not all(self.t.h.have_piece(p) for p in range(a, b + 1)):
+            return False
+        if self.needs_tail():
             c, d = self._pieces(max(0, self.size - TAIL_BYTES), min(self.size, TAIL_BYTES))
-            need += list(range(c, d + 1))
-        return all(self.t.h.have_piece(p) for p in need)
+            return all(self.t.h.have_piece(p) for p in range(c, d + 1))
+        return True
 
     def missing(self) -> str:
         """Which of the pieces needed to open the player have not arrived (for the log)."""
@@ -96,7 +134,9 @@ class Selection:
         h = self.t.h
         mh = [p for p in range(a, b + 1) if not h.have_piece(p)]
         mt = [p for p in range(c, d + 1) if not h.have_piece(p)]
-        end = f"end {len(mt)}/{d - c + 1} missing" if needs_tail(self.name) else "end not needed"
+        head_here = not mh
+        end = ("end not needed" if head_here and not self.needs_tail() else f"end {len(mt)}/{d - c + 1} missing"
+               if may_need_tail(self.name) else "end not needed")
         return f"start {len(mh)}/{b - a + 1} pieces missing, {end}"
 
     def have(self, start: int, length: int) -> bool:
@@ -181,7 +221,7 @@ class Torrent:
         first, last = offset // self.piece_len, (offset + max(1, size) - 1) // self.piece_len
         head = range(first, min(last, first + max(2, HEAD_BYTES // self.piece_len)) + 1)
         tail = range(max(first, (offset + max(0, size - TAIL_BYTES)) // self.piece_len), last + 1)
-        for p in sorted(set(head) | (set(tail) if needs_tail(name) else set())):
+        for p in sorted(set(head) | (set(tail) if may_need_tail(name) else set())):
             if not self.h.have_piece(p):
                 try:
                     self.h.piece_priority(p, 5)
@@ -205,7 +245,7 @@ class Torrent:
         head = list(range(first, min(last, first + max(2, HEAD_BYTES // self.piece_len)) + 1))
         tail = list(range(max(first, (offset + max(0, size - TAIL_BYTES)) // self.piece_len), last + 1))  # an .mp4 keeps its index here
         want_first(self.h, head)
-        if needs_tail(name):
+        if may_need_tail(name):
             want_first(self.h, [p for p in tail if p not in head], 100)
         return sel
 
