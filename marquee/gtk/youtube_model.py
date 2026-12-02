@@ -124,7 +124,7 @@ class YoutubeModel:
         """The texts shown under a video."""
         dur = "LIVE" if v.get("live") else (yt.clock(v["dur"]) if v.get("dur") else "")
         views = (yt.short_count(v["views"]) + " views") if v.get("views") else ""
-        return {"dur": dur, "meta": " · ".join(x for x in (v.get("channel", ""), views, yt.ago(v.get("published", 0), None)) if x)}
+        return {"dur": dur, "meta": " · ".join(x for x in (views, yt.ago(v.get("published", 0), None)) if x)}
 
     # ---- loading lists ------------------------------------------------------------------------------
     def refresh_feed(self) -> None:

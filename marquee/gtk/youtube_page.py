@@ -24,6 +24,11 @@ def _css() -> None:
     prov.load_from_string("""
         .yt-badge { background: alpha(black, 0.75); color: white; border-radius: 4px; padding: 1px 6px; font-size: 0.8em; font-weight: bold; margin: 6px; }
         .yt-watched { background: alpha(black, 0.7); color: white; border-radius: 4px; padding: 1px 6px; font-size: 0.8em; margin: 6px; }
+        .yt-live { background: #e62117; }
+        button.yt-plus { background: alpha(black, 0.8); color: white; border-radius: 15px; min-width: 30px; min-height: 30px; padding: 0; margin: 6px; }
+        button.yt-plus:hover { background: #e62117; }
+        progressbar.yt-progress trough { min-height: 3px; background: transparent; border: none; }
+        progressbar.yt-progress progress { min-height: 3px; background: #e62117; border-radius: 0; }
         .yt-thumb { background: alpha(currentColor, 0.08); border-radius: 8px; }
     """)
     Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
@@ -398,32 +403,47 @@ class YoutubePage(Adw.Bin):
         play.add_css_class("card")
         play.connect("clicked", lambda *_: self.play(v["id"], self._queue_for(v)))
         ov = Gtk.Overlay(child=play)
+        plus = Gtk.Button(icon_name="list-add-symbolic", halign=Gtk.Align.END, valign=Gtk.Align.END, tooltip_text="Add to a playlist", visible=False)
+        plus.add_css_class("yt-plus")
+        plus.connect("clicked", lambda b: (setattr(plus, "keep", True), self.add_menu(b, v, lambda: (setattr(plus, "keep", False), plus.set_visible(False)))))
+        badge = None
         if d["dur"]:
             badge = Gtk.Label(label=d["dur"], halign=Gtk.Align.END, valign=Gtk.Align.END)
             badge.add_css_class("yt-badge")
+            if v.get("live"):
+                badge.add_css_class("yt-live")
             badge.set_can_target(False)
-            ov.add_overlay(badge)
-        frac = m.progress_of(v["id"])
         if self.mode != "history" and m.store.cover_watched and v["id"] in m.store.watched_ids():
             w = Gtk.Label(label="✓ Watched", halign=Gtk.Align.START, valign=Gtk.Align.START)
             w.add_css_class("yt-watched")
             w.set_can_target(False)
             ov.add_overlay(w)
+        frac = m.progress_of(v["id"])
         if frac > 0:
             bar = Gtk.ProgressBar(valign=Gtk.Align.END, halign=Gtk.Align.FILL, fraction=frac)
-            bar.add_css_class("osd")
+            bar.add_css_class("yt-progress")
             bar.set_can_target(False)
             ov.add_overlay(bar)
-        plus = Gtk.Button(icon_name="list-add-symbolic", halign=Gtk.Align.END, valign=Gtk.Align.START,
-                          tooltip_text="Add to a playlist", margin_top=6, margin_end=6)
-        plus.add_css_class("osd")
-        plus.add_css_class("circular")
-        plus.connect("clicked", lambda b: self.add_menu(b, v))
+        if badge:
+            ov.add_overlay(badge)
         ov.add_overlay(plus)
+
+        def hover(on: bool) -> None:                      # the + shows while the pointer is over the picture, the length moves left of it
+            if not on and getattr(plus, "keep", False):      # the playlist list is open from it: stay until that closes
+                return
+            plus.set_visible(on)
+            if badge:
+                badge.set_margin_end(42 if on else 0)
+        motion = Gtk.EventControllerMotion()
+        motion.connect("enter", lambda *_: hover(True))
+        motion.connect("leave", lambda *_: hover(False))
+        ov.add_controller(motion)
         box.append(ov)
         box.append(Gtk.Label(label=v.get("title", ""), xalign=0, wrap=True, lines=2, ellipsize=3, max_width_chars=26, css_classes=["heading"]))
-        meta = Gtk.Label(label=d["meta"], xalign=0, ellipsize=3, max_width_chars=30, css_classes=["dim-label", "caption"])
-        box.append(meta)
+        if v.get("channel"):
+            box.append(Gtk.Label(label=v["channel"], xalign=0, ellipsize=3, max_width_chars=30, css_classes=["dim-label", "caption"]))
+        if d["meta"]:
+            box.append(Gtk.Label(label=d["meta"], xalign=0, ellipsize=3, max_width_chars=30, css_classes=["dim-label", "caption"], opacity=0.8))
         click = Gtk.GestureClick(button=3)
         click.connect("pressed", lambda g, n, x, y: self._menu(box, x, y, v))
         box.add_controller(click)
@@ -470,7 +490,7 @@ class YoutubePage(Adw.Bin):
         m.store.save()
         m.changed()
 
-    def add_menu(self, anchor: Gtk.Widget, v: dict) -> None:
+    def add_menu(self, anchor: Gtk.Widget, v: dict, closed=None) -> None:
         """Tick the playlists this video is in; or make a new one."""
         m = self.model
         pop = Gtk.Popover()
@@ -504,7 +524,7 @@ class YoutubePage(Adw.Bin):
         box.append(entry)
         pop.set_child(box)
         pop.set_parent(anchor)
-        pop.connect("closed", lambda p: GLib.idle_add(p.unparent))
+        pop.connect("closed", lambda p: (closed() if closed else None, GLib.idle_add(p.unparent)))
         pop.popup()
 
     def import_subs(self) -> None:
