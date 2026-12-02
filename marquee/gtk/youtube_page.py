@@ -90,6 +90,9 @@ class YoutubePage(Adw.Bin):
         menu.append("Import Subscriptions…", "yt.import")
         menu.append("Clear Watch History…", "yt.clear")
         header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="More"))
+        self.list_btn = Gtk.ToggleButton(icon_name="view-list-symbolic", tooltip_text="List view", active=self.model.store.list_mode)
+        self.list_btn.connect("toggled", self._list_toggled)
+        header.pack_end(self.list_btn)
         self.search_btn = Gtk.ToggleButton(icon_name="system-search-symbolic", tooltip_text="Search or paste a YouTube link")
         header.pack_end(self.search_btn)
         view.add_top_bar(header)
@@ -179,6 +182,11 @@ class YoutubePage(Adw.Bin):
         self._sig = None
         self._changed()
 
+    def _list_toggled(self, btn) -> None:
+        self.model.store.set_list_mode(btn.get_active())
+        self._sig = None
+        self._changed()
+
     def _tab(self, btn, tid) -> None:
         if not btn.get_active():
             return
@@ -239,7 +247,7 @@ class YoutubePage(Adw.Bin):
         self.title.set_title({"search": "Search", "channel": m.channel.get("name") or "Channel",
                               "list": m.playlist.get("title", "Playlist")}.get(self.mode, "YouTube"))
         vids = self._videos()
-        sig = (self.mode, tuple(v["id"] for v in vids), tuple(round(m.progress_of(v["id"]), 1) for v in vids), m.store.cover_watched,
+        sig = (self.mode, tuple(v["id"] for v in vids), tuple(round(m.progress_of(v["id"]), 1) for v in vids), m.store.cover_watched, m.store.list_mode,
                tuple(s["id"] for s in m.subs) if self.mode == "subs" else (),
                tuple((x["id"], x["title"], x["count"]) for x in m.my_lists()) if self.mode == "lists" else (),
                m.channel.get("id", "") if self.mode == "channel" else "",
@@ -283,8 +291,6 @@ class YoutubePage(Adw.Bin):
             self.strip_holder.append(self._channel_header())
         elif mode == "list":
             self.strip_holder.append(self._list_header())
-        elif mode == "subs" and m.subs:
-            self.strip_holder.append(self._subs_strip())
         if not vids:
             if mode == "subs" and not m.subs:
                 self._show_empty("No subscriptions yet", "Import the subscriptions.csv from a Google Takeout export, or search for a channel and subscribe.",
@@ -303,27 +309,12 @@ class YoutubePage(Adw.Bin):
                 self._show_empty("Nothing here yet", "Press refresh in the menu.")
             return
         self.stack.set_visible_child_name("videos")
+        self.flow.set_max_children_per_line(1 if m.store.list_mode else 8)
+        self.flow.set_homogeneous(not m.store.list_mode)
         for v in vids:
             self.flow.append(self._card(v))
 
     # ---- pieces -----------------------------------------------------------------------------------------------
-    def _subs_strip(self) -> Gtk.Widget:
-        row = Gtk.Box(spacing=14, margin_bottom=4)
-        for s in self.model.subs:
-            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, width_request=76)
-            av = Adw.Avatar(size=52, text=s.get("name", ""), show_initials=True, halign=Gtk.Align.CENTER)
-            if s.get("thumb"):
-                thumbs.get(s["thumb"], lambda path, av=av: av.set_custom_image(Gdk.Texture.new_from_filename(path)))
-            lbl = Gtk.Label(label=s.get("name", ""), ellipsize=3, max_width_chars=10)
-            lbl.add_css_class("caption")
-            col.append(av)
-            col.append(lbl)
-            b = Gtk.Button(child=col)
-            b.add_css_class("flat")
-            b.connect("clicked", lambda _b, s=s: self.open_channel(s["id"], s.get("name", "")))
-            row.append(b)
-        return Gtk.ScrolledWindow(child=row, vscrollbar_policy=Gtk.PolicyType.NEVER, hscrollbar_policy=Gtk.PolicyType.AUTOMATIC)
-
     def _channel_header(self) -> Gtk.Widget:
         m = self.model
         cid, name = m.channel.get("id", ""), m.channel.get("name", "")
@@ -394,8 +385,11 @@ class YoutubePage(Adw.Bin):
     def _card(self, v: dict) -> Gtk.Widget:
         m = self.model
         d = m.dress(v)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, width_request=CARD_W, halign=Gtk.Align.CENTER, valign=Gtk.Align.START)
-        pic = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True, width_request=CARD_W, height_request=CARD_H)
+        rows = m.store.list_mode
+        cw, ch = (200, 112) if rows else (CARD_W, CARD_H)
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL if rows else Gtk.Orientation.VERTICAL, spacing=12 if rows else 6,
+                      width_request=-1 if rows else CARD_W, halign=Gtk.Align.FILL if rows else Gtk.Align.CENTER, valign=Gtk.Align.START)
+        pic = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True, width_request=cw, height_request=ch)
         pic.add_css_class("yt-thumb")
         thumbs.get(v.get("thumb", "") or f"https://i.ytimg.com/vi/{v['id']}/mqdefault.jpg", lambda path: pic.set_filename(path))
         play = Gtk.Button(child=pic)                     # the picture is the play button; the badges and the + sit on top of it, not inside it
@@ -439,11 +433,17 @@ class YoutubePage(Adw.Bin):
         motion.connect("leave", lambda *_: hover(False))
         ov.add_controller(motion)
         box.append(ov)
-        box.append(Gtk.Label(label=v.get("title", ""), xalign=0, wrap=True, lines=2, ellipsize=3, max_width_chars=26, css_classes=["heading"]))
-        if v.get("channel"):
-            box.append(Gtk.Label(label=v["channel"], xalign=0, ellipsize=3, max_width_chars=30, css_classes=["dim-label", "caption"]))
-        if d["meta"]:
-            box.append(Gtk.Label(label=d["meta"], xalign=0, ellipsize=3, max_width_chars=30, css_classes=["dim-label", "caption"], opacity=0.8))
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True, valign=Gtk.Align.CENTER if rows else Gtk.Align.START)
+        text.append(Gtk.Label(label=v.get("title", ""), xalign=0, wrap=True, lines=2, ellipsize=3, max_width_chars=26 if not rows else 80, css_classes=["heading"]))
+        line = " · ".join(x for x in (v.get("channel", ""), d["meta"]) if x) if rows else ""
+        if rows:
+            text.append(Gtk.Label(label=line, xalign=0, ellipsize=3, css_classes=["dim-label", "caption"]))
+        else:
+            if v.get("channel"):
+                text.append(Gtk.Label(label=v["channel"], xalign=0, ellipsize=3, max_width_chars=30, css_classes=["dim-label", "caption"]))
+            if d["meta"]:
+                text.append(Gtk.Label(label=d["meta"], xalign=0, ellipsize=3, max_width_chars=30, css_classes=["dim-label", "caption"], opacity=0.8))
+        box.append(text)
         click = Gtk.GestureClick(button=3)
         click.connect("pressed", lambda g, n, x, y: self._menu(box, x, y, v))
         box.add_controller(click)
@@ -457,6 +457,7 @@ class YoutubePage(Adw.Bin):
 
     # ---- actions ------------------------------------------------------------------------------------------------
     def play(self, vid: str, queue: list[str] | None = None) -> None:
+        self.win.toast("Getting the video…")
         self.model.play(vid, queue=queue or [])
 
     def open_channel(self, cid: str, name: str) -> None:

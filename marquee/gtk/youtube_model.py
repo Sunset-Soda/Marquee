@@ -86,7 +86,12 @@ class YoutubeModel:
             self._remember(data)
         elif isinstance(data, dict) and isinstance(data.get("videos"), list):
             self._remember(data["videos"])
-        done(data)
+        try:
+            done(data)
+        except Exception:                             # say so instead of silently doing nothing
+            import traceback
+            _log(f"{key}: failed after loading:\n{traceback.format_exc()}")
+            self.error = "Couldn’t open that video (see the terminal for details)."
         self.changed()
 
     def _failed(self, key: str, msg: str) -> None:
@@ -311,6 +316,7 @@ class YoutubeModel:
         """Look up the stream for a video. `then(item)` gets what the player needs (by default the player page opens)."""
         if queue is not None:
             self.queue = list(queue)
+        _log(f"play {video_id}")
         quality, speed = self.store.quality, self.store.speed
         self.dlp.keep = self.store.keep_count
         self.dlp.fallback.pop(video_id, None)
