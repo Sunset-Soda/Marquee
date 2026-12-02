@@ -51,11 +51,11 @@ class PlayerPage(Adw.NavigationPage):
             stream.connect("notify::prepared", self._prepared)
             stream.connect("notify::ended", self._ended)
             stream.connect("notify::error", self._failed)
-            if stream.get_prepared():
+            if stream.is_prepared():
                 self._prepared(stream, None)
 
     def _prepared(self, stream, _p) -> None:
-        if self._seeked or not stream.get_prepared():
+        if self._seeked or not stream.is_prepared():
             return
         self._seeked = True
         if self.item.resumable:                      # carry on where it was left
@@ -93,7 +93,7 @@ class PlayerPage(Adw.NavigationPage):
 
     def _save(self, *_) -> None:
         stream = self.video.get_media_stream()
-        if stream is None or not stream.get_prepared() or not self._seeked:
+        if stream is None or not stream.is_prepared() or not self._seeked:
             return
         pos, dur = stream.get_timestamp() / 1e6, stream.get_duration() / 1e6
         if pos > 0 and not stream.get_ended():
