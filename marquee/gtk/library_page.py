@@ -138,7 +138,11 @@ class LibraryPage(Adw.Bin):
         bar = Gtk.ProgressBar(valign=Gtk.Align.END, halign=Gtk.Align.FILL)
         bar.add_css_class("osd")
         overlay.add_overlay(bar)
+        overlay.set_halign(Gtk.Align.CENTER)                  # the cover keeps its size; the grid cell around it stretches
         box.append(overlay)
+        box.set_halign(Gtk.Align.CENTER)
+        box.set_valign(Gtk.Align.START)
+        box.set_size_request(TILE, -1)
         title = Gtk.Label(xalign=0, ellipsize=3, max_width_chars=18)
         title.add_css_class("heading")
         sub = Gtk.Label(xalign=0, ellipsize=3, max_width_chars=22)
