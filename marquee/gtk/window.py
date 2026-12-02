@@ -12,6 +12,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 from ..core.library import KINDS, Library
 from .library_page import LibraryPage
 from .player_page import PlayerPage
+from .preferences import apply_scheme, open_preferences
 
 ICONS = Path(__file__).parent / "icons"
 # Sections that are not part of the local library, as (id, title, icon file or theme icon). Each gets its page in a later round.
@@ -60,6 +61,8 @@ class MainWindow(Adw.ApplicationWindow):
     def __init__(self, app, lib: Library):
         super().__init__(application=app, title="Marquee", default_width=1180, default_height=780)
         self.lib = lib
+        apply_scheme(lib)
+        self._actions()
         self.sections: dict[str, Gtk.Widget] = {}
 
         self.toasts = Adw.ToastOverlay()
@@ -99,6 +102,20 @@ class MainWindow(Adw.ApplicationWindow):
         bp.add_setter(self.split, "collapsed", True)
         self.add_breakpoint(bp)
 
+    def _actions(self) -> None:
+        prefs = Gio.SimpleAction.new("preferences", None)
+        prefs.connect("activate", lambda *_: open_preferences(self, self.lib))
+        self.add_action(prefs)
+        about = Gio.SimpleAction.new("about", None)
+        about.connect("activate", self._about)
+        self.add_action(about)
+
+    def _about(self, *_) -> None:
+        from .. import APP_NAME, __version__
+        dlg = Adw.AboutWindow(transient_for=self, application_name=APP_NAME, version=__version__, developer_name="Marquee",
+                              comments="A media library and player.")
+        dlg.present()
+
     # ---- sidebar -------------------------------------------------------------------------
     def _build_sidebar(self) -> Adw.NavigationPage:
         self.rows: dict[str, Gtk.ListBoxRow] = {}
@@ -113,7 +130,12 @@ class MainWindow(Adw.ApplicationWindow):
         for sid, title, icon in ONLINE:
             self._add_row(lst, sid, title, icon)
         view = Adw.ToolbarView()
-        view.add_top_bar(Adw.HeaderBar())
+        header = Adw.HeaderBar()
+        menu = Gio.Menu()
+        menu.append("Preferences", "win.preferences")
+        menu.append("About Marquee", "win.about")
+        header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", tooltip_text="Main menu", menu_model=menu, primary=True))
+        view.add_top_bar(header)
         scroll = Gtk.ScrolledWindow(child=lst, vexpand=True)
         view.set_content(scroll)
         page = Adw.NavigationPage(title="Marquee", child=view)
