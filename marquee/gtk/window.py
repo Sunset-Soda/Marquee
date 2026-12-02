@@ -12,6 +12,8 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 from ..core.library import KINDS, Library
 from .library_page import LibraryPage
 from .player_page import PlayerPage
+from .youtube_model import YoutubeModel
+from .youtube_page import YoutubePage
 from .preferences import apply_scheme, open_preferences
 from .updates import Updates
 
@@ -64,6 +66,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.lib = lib
         apply_scheme(lib)
         self.updates = Updates(self)
+        self.yt = YoutubeModel(self)
+        self.connect("close-request", lambda *_: (self.yt.quit(), False)[1])
         self._actions()
         self.sections: dict[str, Gtk.Widget] = {}
 
@@ -84,8 +88,11 @@ class MainWindow(Adw.ApplicationWindow):
 
         self.library_page = LibraryPage(self)
         self.stack.add_named(self.library_page, "library")
+        self.youtube_page = YoutubePage(self)
+        self.stack.add_named(self.youtube_page, "youtube")
         for sid, title, icon in ONLINE:
-            self.stack.add_named(self._soon(title, icon), sid)
+            if sid != "youtube":
+                self.stack.add_named(self._soon(title, icon), sid)
 
         # Look for artwork that is missing, as the app opens (items already tried are skipped). Quietly: no toast.
         missing = [i for i in lib.items if not i.cover and not i.cover_tried]
@@ -181,6 +188,8 @@ class MainWindow(Adw.ApplicationWindow):
             self.stack.set_visible_child_name("library")
         else:
             self.stack.set_visible_child_name(sid)
+            if sid == "youtube":
+                self.youtube_page.opened()
         if self.split.get_collapsed():
             self.split.set_show_content(True)
 
@@ -202,6 +211,10 @@ class MainWindow(Adw.ApplicationWindow):
             self.toast(f"“{item.title}” can’t be found. Is its drive connected?")
             return
         self.nav.push(PlayerPage(self, item, queue))
+
+    def play_video(self, item) -> None:
+        """A YouTube video that is ready to play."""
+        self.nav.push(PlayerPage(self, item, [item.id], hooks=self.yt))
 
     def add_paths(self, paths: list[str]) -> None:
         """Add files or folders to the library without freezing the window while they are read, then look up artwork."""

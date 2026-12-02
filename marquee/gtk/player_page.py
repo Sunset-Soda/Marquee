@@ -38,10 +38,11 @@ def icon_button(icon: str, tip: str, cb) -> Gtk.Button:
 
 
 class PlayerPage(Adw.NavigationPage):
-    def __init__(self, win, item, queue: list[str]):
+    def __init__(self, win, item, queue: list[str], hooks=None):
         super().__init__(title=item.title)
         self.win, self.lib, self.item = win, win.lib, item
         self.queue = queue or [item.id]
+        self.hooks = hooks            # YouTube: where positions are kept, how the queue steps, which page shows which video
         self.media: Gtk.MediaFile | None = None
         self._seeked = False
         self._closing = False
@@ -166,7 +167,10 @@ class PlayerPage(Adw.NavigationPage):
         self.item, self._seeked = item, False
         self.set_title(item.title)
         self.title.set_title(item.title)
-        media = self.media = Gtk.MediaFile.new_for_file(Gio.File.new_for_path(item.path))
+        uri = getattr(item, "uri", "")
+        media = self.media = Gtk.MediaFile.new_for_file(Gio.File.new_for_uri(uri) if uri else Gio.File.new_for_path(item.path))
+        if self.hooks and getattr(item, "video_id", ""):
+            self.hooks.register_player(item.video_id, self)
         media.connect("notify::prepared", self._prepared)
         media.connect("notify::ended", self._ended)
         media.connect("notify::error", self._failed)
@@ -193,7 +197,7 @@ class PlayerPage(Adw.NavigationPage):
 
     def _ended(self, media, _p) -> None:
         if media.get_ended():
-            self.lib.record_position(self.item, 0.0, media.get_duration() / 1e6)
+            self._record(self.item, 0.0, media.get_duration() / 1e6)
             if not self.step(1):
                 self.win.nav.pop()
 
@@ -213,7 +217,25 @@ class PlayerPage(Adw.NavigationPage):
         if m and m.is_prepared():
             m.seek(int(max(0.0, min(m.get_duration() / 1e6, m.get_timestamp() / 1e6 + seconds)) * 1_000_000))
 
+    def _record(self, item, pos: float, dur: float) -> None:
+        if self.hooks:
+            self.hooks.save_position(item, pos, dur)
+        else:
+            self.lib.record_position(item, pos, dur)
+
+    def swap_source(self, item) -> None:
+        """A bigger picture has arrived: carry on with it from where the playing one is."""
+        m = self.media
+        item.pos = m.get_timestamp() / 1e6 if m and m.is_prepared() else 0.0
+        item.resumable = item.pos > 1
+        playing = bool(m and m.get_playing())
+        self.load(item)
+        if not playing and self.media:
+            self.media.set_playing(False)
+
     def step(self, delta: int) -> bool:
+        if self.hooks:
+            return self.hooks.step(self, delta)
         ids = self.queue
         if self.item.id not in ids:
             return False
@@ -299,6 +321,8 @@ class PlayerPage(Adw.NavigationPage):
         """The page was closed: remember where it was, then stop the sound."""
         self._save()
         self._closing = True
+        if self.hooks:
+            self.hooks.release_player(self)
         if self._hide_id:
             GLib.source_remove(self._hide_id)
         if self.win.is_fullscreen():
@@ -313,4 +337,4 @@ class PlayerPage(Adw.NavigationPage):
             return
         pos, dur = m.get_timestamp() / 1e6, m.get_duration() / 1e6
         if pos > 0 and not m.get_ended():
-            self.lib.record_position(self.item, pos, dur)
+            self._record(self.item, pos, dur)
