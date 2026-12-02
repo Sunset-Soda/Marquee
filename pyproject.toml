@@ -23,4 +23,5 @@ packages = ["marquee", "marquee.core", "marquee.qt", "marquee._vendor", "marquee
 
 [tool.setuptools.package-data]
 "marquee.qt" = ["qml/*.qml", "qml/*.svg", "icon.svg"]
+"marquee.gtk" = ["icons/*.svg"]
 "marquee._vendor.ytmusicapi" = ["LICENSE", "locales/*/LC_MESSAGES/*", "py.typed"]

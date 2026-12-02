@@ -2,20 +2,30 @@
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, GLib, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from ..core.library import KINDS, Library
 from .library_page import LibraryPage
 from .player_page import PlayerPage
 
-# Sections that are not part of the local library. Each one gets its page in a later round.
-ONLINE = (("youtube", "YouTube", "media-playback-start-symbolic"), ("ytmusic", "YouTube Music", "multimedia-player-symbolic"),
-          ("twitch", "Twitch", "network-wireless-symbolic"), ("shorts", "Shorts", "view-paged-symbolic"),
-          ("torrents", "Torrents", "folder-download-symbolic"))
+ICONS = Path(__file__).parent / "icons"
+# Sections that are not part of the local library, as (id, title, icon file or theme icon). Each gets its page in a later round.
+ONLINE = (("live", "Live TV", "video-television-symbolic"), ("youtube", "YouTube", "stream"), ("ytmusic", "YouTube Music", "ytmusic"),
+          ("shorts", "Shorts", "shorts"), ("twitch", "Twitch", "twitch"), ("torrents", "Torrents", "torrent"))
+KIND_ICON = {"movie": "movie", "music": "music", "podcast": "podcasts"}      # the same drawings the Qt version uses
+
+
+def icon_widget(name: str) -> Gtk.Image:
+    """One of our own drawings (recoloured to match the theme, like any symbolic icon), else a theme icon by that name."""
+    f = ICONS / f"{name}-symbolic.svg"
+    if f.exists():
+        return Gtk.Image.new_from_gicon(Gio.FileIcon.new(Gio.File.new_for_path(str(f))))
+    return Gtk.Image.new_from_icon_name(name)
 
 
 class MainWindow(Adw.ApplicationWindow):
@@ -67,8 +77,11 @@ class MainWindow(Adw.ApplicationWindow):
         lst = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         lst.add_css_class("navigation-sidebar")
         lst.connect("row-selected", self._row_selected)
+        self._heading(lst, "Media")
         for k in KINDS:
-            self._add_row(lst, k.id, k.name, k.gtk_icon)
+            n = self.lib.count(k.id) if k.id != "podcast" else 0
+            self._add_row(lst, k.id, k.name, KIND_ICON.get(k.id) or k.gtk_icon, str(n) if n else "")
+        self._heading(lst, "Livestreaming")
         for sid, title, icon in ONLINE:
             self._add_row(lst, sid, title, icon)
         view = Adw.ToolbarView()
@@ -79,12 +92,25 @@ class MainWindow(Adw.ApplicationWindow):
         self.sidebar_list = lst
         return page
 
-    def _add_row(self, lst: Gtk.ListBox, sid: str, title: str, icon: str) -> None:
+    def _heading(self, lst: Gtk.ListBox, text: str) -> None:
+        row = Gtk.ListBoxRow(selectable=False, activatable=False)
+        label = Gtk.Label(label=text, xalign=0, margin_top=12, margin_bottom=4, margin_start=12)
+        label.add_css_class("dim-label")
+        label.add_css_class("heading")
+        row.set_child(label)
+        lst.append(row)
+
+    def _add_row(self, lst: Gtk.ListBox, sid: str, title: str, icon: str, count: str = "") -> None:
         row = Gtk.ListBoxRow()
         row.section_id = sid
         box = Gtk.Box(spacing=12, margin_top=10, margin_bottom=10, margin_start=12, margin_end=12)
-        box.append(Gtk.Image.new_from_icon_name(icon))
+        box.append(icon_widget(icon))
         box.append(Gtk.Label(label=title, xalign=0, hexpand=True))
+        if count:
+            n = Gtk.Label(label=count)
+            n.add_css_class("dim-label")
+            n.add_css_class("caption")
+            box.append(n)
         row.set_child(box)
         lst.append(row)
         self.rows[sid] = row
@@ -107,7 +133,11 @@ class MainWindow(Adw.ApplicationWindow):
             self.split.set_show_content(True)
 
     def _soon(self, title: str, icon: str) -> Gtk.Widget:
-        page = Adw.StatusPage(title=title, icon_name=icon, description="This page comes in the next round of the GTK version.")
+        page = Adw.StatusPage(title=title, description="This page comes in the next round of the GTK version.")
+        page.set_paintable(None)
+        img = icon_widget(icon)
+        img.set_pixel_size(96)
+        page.set_child(img)
         view = Adw.ToolbarView()
         view.add_top_bar(Adw.HeaderBar())
         view.set_content(page)
