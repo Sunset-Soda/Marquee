@@ -15,17 +15,45 @@ from .player_page import PlayerPage
 
 ICONS = Path(__file__).parent / "icons"
 # Sections that are not part of the local library, as (id, title, icon file or theme icon). Each gets its page in a later round.
-ONLINE = (("live", "Live TV", "video-television-symbolic"), ("youtube", "YouTube", "stream"), ("ytmusic", "YouTube Music", "ytmusic"),
+ONLINE = (("live", "Live TV", "live"), ("youtube", "YouTube", "stream"), ("ytmusic", "YouTube Music", "ytmusic"),
           ("shorts", "Shorts", "shorts"), ("twitch", "Twitch", "twitch"), ("torrents", "Torrents", "torrent"))
 KIND_ICON = {"movie": "movie", "music": "music", "podcast": "podcasts"}      # the same drawings the Qt version uses
 
 
-def icon_widget(name: str) -> Gtk.Image:
-    """One of our own drawings (recoloured to match the theme, like any symbolic icon), else a theme icon by that name."""
-    f = ICONS / f"{name}-symbolic.svg"
-    if f.exists():
-        return Gtk.Image.new_from_gicon(Gio.FileIcon.new(Gio.File.new_for_path(str(f))))
-    return Gtk.Image.new_from_icon_name(name)
+_DRAWN: list[tuple[Gtk.Image, str]] = []        # every icon of ours on screen, to redraw when the theme goes light or dark
+
+
+def _ink() -> str:
+    return "#eeeeec" if Adw.StyleManager.get_default().get_dark() else "#2e3436"
+
+
+def _icon_file(name: str) -> str:
+    """Our drawing of this icon in the colour text has now, written to the cache (GTK would fill an outline drawing solid)."""
+    ink = _ink()
+    out = Path(GLib.get_user_cache_dir()) / "marquee" / "gtk-icons" / f"{name}-{ink.lstrip('#')}.svg"
+    if not out.exists():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text((ICONS / f"{name}.svg").read_text(encoding="utf-8").replace("#000", ink), encoding="utf-8")
+    return str(out)
+
+
+def _recolour(*_) -> None:
+    for img, name in _DRAWN:
+        img.set_from_file(_icon_file(name))
+
+
+def icon_widget(name: str, size: int = 16) -> Gtk.Image:
+    """One of our own drawings, else a theme icon by that name."""
+    if (ICONS / f"{name}.svg").exists():
+        if not _DRAWN:
+            Adw.StyleManager.get_default().connect("notify::dark", _recolour)
+        img = Gtk.Image.new_from_file(_icon_file(name))
+        img.set_pixel_size(size)
+        _DRAWN.append((img, name))
+        return img
+    img = Gtk.Image.new_from_icon_name(name)
+    img.set_pixel_size(size)
+    return img
 
 
 class MainWindow(Adw.ApplicationWindow):
@@ -135,9 +163,7 @@ class MainWindow(Adw.ApplicationWindow):
     def _soon(self, title: str, icon: str) -> Gtk.Widget:
         page = Adw.StatusPage(title=title, description="This page comes in the next round of the GTK version.")
         page.set_paintable(None)
-        img = icon_widget(icon)
-        img.set_pixel_size(96)
-        page.set_child(img)
+        page.set_child(icon_widget(icon, 96))
         view = Adw.ToolbarView()
         view.add_top_bar(Adw.HeaderBar())
         view.set_content(page)
