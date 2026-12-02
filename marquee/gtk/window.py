@@ -13,6 +13,7 @@ from ..core.library import KINDS, Library
 from .library_page import LibraryPage
 from .player_page import PlayerPage
 from .preferences import apply_scheme, open_preferences
+from .updates import Updates
 
 ICONS = Path(__file__).parent / "icons"
 # Sections that are not part of the local library, as (id, title, icon file or theme icon). Each gets its page in a later round.
@@ -62,6 +63,7 @@ class MainWindow(Adw.ApplicationWindow):
         super().__init__(application=app, title="Marquee", default_width=1180, default_height=780)
         self.lib = lib
         apply_scheme(lib)
+        self.updates = Updates(self)
         self._actions()
         self.sections: dict[str, Gtk.Widget] = {}
 
