@@ -13,9 +13,9 @@ from .library_page import LibraryPage
 from .player_page import PlayerPage
 
 # Sections that are not part of the local library. Each one gets its page in a later round.
-ONLINE = (("youtube", "YouTube", "video-x-generic-symbolic"), ("ytmusic", "YouTube Music", "audio-x-generic-symbolic"),
-          ("twitch", "Twitch", "camera-video-symbolic"), ("shorts", "Shorts", "view-paged-symbolic"),
-          ("torrents", "Torrents", "folder-download-symbolic"), ("podcasts-online", "Podcasts", "audio-input-microphone-symbolic"))
+ONLINE = (("youtube", "YouTube", "media-playback-start-symbolic"), ("ytmusic", "YouTube Music", "multimedia-player-symbolic"),
+          ("twitch", "Twitch", "network-wireless-symbolic"), ("shorts", "Shorts", "view-paged-symbolic"),
+          ("torrents", "Torrents", "folder-download-symbolic"))
 
 
 class MainWindow(Adw.ApplicationWindow):
@@ -43,6 +43,11 @@ class MainWindow(Adw.ApplicationWindow):
         self.stack.add_named(self.library_page, "library")
         for sid, title, icon in ONLINE:
             self.stack.add_named(self._soon(title, icon), sid)
+
+        # Look for artwork that is missing, as the app opens (items already tried are skipped). Quietly: no toast.
+        missing = [i for i in lib.items if not i.cover and not i.cover_tried]
+        if missing:
+            self.work(lambda: self.enrich(missing, quiet=True))
 
         coll, tab = lib.start_view()
         self.library_page.show_collection(coll, tab)
@@ -119,14 +124,28 @@ class MainWindow(Adw.ApplicationWindow):
         self.nav.push(PlayerPage(self, item, queue))
 
     def add_paths(self, paths: list[str]) -> None:
-        """Add files or folders to the library without freezing the window while they are read."""
+        """Add files or folders to the library without freezing the window while they are read, then look up artwork."""
         self.toast("Adding…")
 
         def work():
             new, skipped = self.lib.add_paths(paths)
-            GLib.idle_add(self._added, len(new), skipped)
+            GLib.idle_add(self.library_page.refresh)
+            if not new:
+                GLib.idle_add(self.toast, "Nothing new to add. Those files are unsupported or already in the library.")
+                return
+            shows = len({i.show_key for i in new if i.show_key})
+            GLib.idle_add(self.toast, f"Added {len(new)}" + (f" ({skipped} skipped)" if skipped else "")
+                          + (". Looking up episode names and artwork…" if shows else ". Looking for cover art…"))
+            self.enrich(new)
         threading.Thread(target=work, daemon=True).start()
 
-    def _added(self, n: int, skipped: int) -> None:
-        self.toast(f"Added {n}" + (f" ({skipped} already there)" if skipped else ""))
-        self.library_page.refresh()
+    def enrich(self, items, force_shows: bool = False, quiet: bool = False) -> None:
+        """Look up episode names and artwork for these items (call from a worker thread)."""
+        from ..core import artwork
+        rep = artwork.enrich(self.lib, items, notify=lambda: GLib.idle_add(self.library_page.refresh), force_shows=force_shows)
+        GLib.idle_add(self.library_page.refresh)
+        if not quiet:
+            GLib.idle_add(self.toast, rep.message())
+
+    def work(self, fn) -> None:
+        threading.Thread(target=fn, daemon=True).start()

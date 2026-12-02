@@ -4,7 +4,7 @@ from __future__ import annotations
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, GLib, GObject, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 from ..core.library import KIND, KINDS
 from ..core.nav import Navigator, View
@@ -75,6 +75,14 @@ class LibraryPage(Adw.Bin):
                                  factory=factory, single_click_activate=True, max_columns=12, min_columns=2)
         self.grid.connect("activate", self._activate)
 
+        self._actions = Gio.SimpleActionGroup()
+        for name in ("play", "forget", "find", "cover", "fav", "edit", "remove"):
+            act = Gio.SimpleAction.new(name, None)
+            act.connect("activate", getattr(self, f"_do_{name}"))
+            self._actions.add_action(act)
+        self.insert_action_group("tile", self._actions)
+        self._menu_item = None
+
         self.empty = Adw.StatusPage(title="Nothing here yet", icon_name="folder-videos-symbolic",
                                     description="Add files or a folder with the + button, or drop them on the window.")
         self.stack = Gtk.Stack()
@@ -139,10 +147,17 @@ class LibraryPage(Adw.Bin):
         box.append(title)
         box.append(sub)
         box.pic, box.bar, box.title, box.sub = pic, bar, title, sub
+        click = Gtk.GestureClick(button=3)                    # right click
+        click.connect("pressed", lambda g, n, x, y: self._menu(box, x, y))
+        box.add_controller(click)
+        hold = Gtk.GestureLongPress()                         # press and hold, for touch
+        hold.connect("pressed", lambda g, x, y: self._menu(box, x, y))
+        box.add_controller(hold)
         li.set_child(box)
 
     def _bind(self, factory, li) -> None:
         box, it = li.get_child(), li.get_item().item
+        box.item = it
         ratio = KIND[it.kind].ratio if it.kind in KIND else 1.0
         box.pic.set_size_request(TILE, int(TILE / ratio))
         cover = self.lib.cover_for(it)
@@ -177,3 +192,134 @@ class LibraryPage(Adw.Bin):
         except GLib.Error:
             return                                            # cancelled
         self.win.add_paths([files.get_item(i).get_path() for i in range(files.get_n_items())])
+
+    # ---- right-click menu -------------------------------------------------------------------------------
+    def _menu(self, box, x, y) -> None:
+        it = getattr(box, "item", None)
+        if it is None:
+            return
+        self._menu_item = it
+        node = bool(it.node)
+        m = Gio.Menu()
+        m.append("Open" if node else "Play", "tile.play")
+        if self.nav.tab == "continue" and not node:
+            m.append("Remove from Continue", "tile.forget")
+        sec = Gio.Menu()
+        if it.kind == "show" and (node or it.show_key):
+            sec.append("Find Episode Names and Artwork", "tile.find")
+        elif not node and it.kind in ("movie", "music", "podcast"):
+            sec.append("Find Cover Art", "tile.find")
+        if not node:
+            sec.append("Choose Cover Image…", "tile.cover")
+            sec.append("Remove from Favorites" if it.fav else "Add to Favorites", "tile.fav")
+            sec.append("Edit Info…", "tile.edit")
+        m.append_section(None, sec)
+        if not node:
+            danger = Gio.Menu()
+            danger.append("Remove from Library", "tile.remove")
+            m.append_section(None, danger)
+        pop = Gtk.PopoverMenu.new_from_model(m)
+        pop.set_parent(box)
+        pop.set_has_arrow(False)
+        rect = Gdk.Rectangle()
+        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
+        pop.set_pointing_to(rect)
+        pop.connect("closed", lambda p: GLib.idle_add(p.unparent))
+        pop.popup()
+
+    def _do_play(self, *_) -> None:
+        it = self._menu_item
+        if it is None:
+            return
+        if it.node:
+            if self.nav.open_node(it.id):
+                self.refresh()
+        else:
+            visible = [t.item.id for t in self.store if not t.item.node]
+            self.win.play(it, self.lib.queue_for(it, visible))
+
+    def _do_forget(self, *_) -> None:
+        if self._menu_item and self.lib.clear_resume([self._menu_item.id]):
+            self.refresh()
+
+    def _do_find(self, *_) -> None:
+        it = self._menu_item
+        if it is None:
+            return
+        if it.kind == "show" and it.show_key:
+            items, is_show = self.lib.episodes_of(it.show_key), True
+        else:
+            items, is_show = [it], False
+        self.win.toast("Looking up episode names and artwork…" if is_show else "Searching for cover art…")
+        self.win.work(lambda: self.win.enrich(items, force_shows=is_show))
+
+    def _do_cover(self, *_) -> None:
+        it = self._menu_item
+        if it is None:
+            return
+        dlg = Gtk.FileDialog(title="Choose a cover image")
+        flt = Gtk.FileFilter()
+        flt.set_name("Images")
+        flt.add_mime_type("image/*")
+        filters = Gio.ListStore(item_type=Gtk.FileFilter)
+        filters.append(flt)
+        dlg.set_filters(filters)
+
+        def done(d, result):
+            try:
+                f = d.open_finish(result)
+            except GLib.Error:
+                return
+            if f and f.get_path():
+                self.lib.set_cover_file(it, f.get_path())
+                self.refresh()
+        dlg.open(self.win, None, done)
+
+    def _do_fav(self, *_) -> None:
+        it = self._menu_item
+        if it:
+            it.fav = not it.fav
+            self.lib.save()
+            self.refresh()
+
+    def _do_edit(self, *_) -> None:
+        it = self._menu_item
+        if it is None:
+            return
+        title = Gtk.Entry(text=it.title, activates_default=True)
+        sub = Gtk.Entry(text=it.sub, placeholder_text="Subtitle, such as the year", activates_default=True)
+        kinds = Gtk.DropDown.new_from_strings([k.name for k in KINDS])
+        kinds.set_selected(next((n for n, k in enumerate(KINDS) if k.id == it.kind), 0))
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        for label, w in (("Title", title), ("Subtitle", sub), ("Type", kinds)):
+            box.append(Gtk.Label(label=label, xalign=0, css_classes=["dim-label"]))
+            box.append(w)
+        dlg = Adw.MessageDialog(transient_for=self.win, heading="Edit Info", extra_child=box)
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("save", "Save")
+        dlg.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
+        dlg.set_default_response("save")
+
+        def done(d, response):
+            if response == "save":
+                self.lib.edit(it, title.get_text().strip() or it.title, sub.get_text().strip(), KINDS[kinds.get_selected()].id)
+                self.refresh()
+        dlg.connect("response", done)
+        dlg.present()
+
+    def _do_remove(self, *_) -> None:
+        it = self._menu_item
+        if it is None:
+            return
+        dlg = Adw.MessageDialog(transient_for=self.win, heading="Remove from Library?",
+                                body=f"“{it.title}” is taken out of Marquee. The file stays where it is.")
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("remove", "Remove")
+        dlg.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
+
+        def done(d, response):
+            if response == "remove":
+                self.lib.remove(it)
+                self.refresh()
+        dlg.connect("response", done)
+        dlg.present()
