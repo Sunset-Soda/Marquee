@@ -169,6 +169,15 @@ class LiveModel:
     def release_player(self, page) -> None:
         if self._player is page:
             self._player = None
+        cid = getattr(page.item, "id", "")
+        if cid.startswith("live:"):
+            GLib.idle_add(self._back_to_preview, cid[5:])          # out of full screen: the picture carries on in the preview
+
+    def _back_to_preview(self, cid: str) -> bool:
+        page = self.win.live_page
+        if page.get_mapped() and page.media is None and self.win.player is None:
+            page.start_preview(cid)
+        return False
 
     def save_position(self, item, pos: float, dur: float) -> None:
         pass
