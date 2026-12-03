@@ -94,3 +94,11 @@ def test_passthrough_retries_when_ffmpeg_gives_nothing(monkeypatch, tmp_path):
         assert r.headers.get("Transfer-Encoding") is None
     s._server.shutdown()
     assert len(body) == 1000
+
+
+def test_music_video_twin_of_a_song_is_dropped():
+    from marquee.core import ytmusic as ym
+    rows = [{"title": "Aces", "artist": "FOB", "vtype": "MUSIC_VIDEO_TYPE_OMV"}, {"title": "Aces", "artist": "FOB", "vtype": ym.AUDIO},
+            {"title": "Live thing", "artist": "FOB", "vtype": "MUSIC_VIDEO_TYPE_UGC"}]
+    out = ym.drop_video_twins(rows)
+    assert [r["vtype"] for r in out] == [ym.AUDIO, "MUSIC_VIDEO_TYPE_UGC"]

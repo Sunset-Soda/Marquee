@@ -23,6 +23,7 @@ from typing import Any, Callable
 from .library import data_dir
 
 PREFIX = "ytm:"
+AUDIO = "MUSIC_VIDEO_TYPE_ATV"          # YouTube Music's own audio-only version of a song; the others are music videos and uploads
 RECENT_MAX = 60
 _VENDOR = Path(__file__).resolve().parent.parent / "_vendor"
 
@@ -89,7 +90,14 @@ def norm_track(d: dict, cover: str = "", album: dict | str | None = None, number
         album_name = alb
     return {"id": PREFIX + vid, "vid": vid, "title": str(d.get("title") or ""), "artist": artist, "artistId": artist_id,
             "album": album_name, "albumId": album_id, "dur": seconds(d),
-            "cover": art(d.get("thumbnails")) or cover, "n": int(d.get("trackNumber") or number or 0)}
+            "cover": art(d.get("thumbnails")) or cover, "n": int(d.get("trackNumber") or number or 0),
+            "vtype": str(d.get("videoType") or "")}
+
+
+def drop_video_twins(tracks: list[dict]) -> list[dict]:
+    """A music video listed beside the audio version of the same song is dropped: the video has its story and intro before the song."""
+    audio = {(t["title"].lower(), t["artist"].lower()) for t in tracks if t.get("vtype") == AUDIO}
+    return [t for t in tracks if t.get("vtype") in ("", AUDIO) or (t["title"].lower(), t["artist"].lower()) not in audio]
 
 
 def norm_album(d: dict) -> dict | None:
@@ -253,8 +261,20 @@ class YtMusic:
         rows = self._call(f"search {kind}", lambda a: a.search(q, filter=flt, limit=limit))
         fn = {"songs": norm_track, "albums": norm_album, "artists": norm_artist, "playlists": norm_playlist}[kind]
         out = _list(rows, fn)
+        if kind == "songs":
+            out = drop_video_twins(out)
         _log(f"search {q!r} {kind}: {len(out)} of {len(rows or [])} results")
         return out
+
+    def audio_version(self, video_id: str) -> str:
+        """The video id of the plain audio version of a music video (it has none of the intro or the filming), or "" if unknown."""
+        watch = self._call("audio version", lambda a: a.get_watch_playlist(videoId=video_id, limit=1))
+        for t in (watch or {}).get("tracks") or []:
+            for c in (t, t.get("counterpart") or {}):
+                if isinstance(c, dict) and c.get("videoType") == AUDIO and c.get("videoId"):
+                    return str(c["videoId"])
+            break
+        return ""
 
     def lyrics(self, video_id: str):
         """YouTube Music's own lyrics for a song, timed when it has them: a lyrics.Lyrics, or None when there are none."""

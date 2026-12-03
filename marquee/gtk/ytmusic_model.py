@@ -208,7 +208,9 @@ class YtmModel:
         def work():
             t0 = time.time()
             try:
-                info = dlp.resolve_audio(vid)
+                vid2 = self.audio_id(t)
+                info = dlp.resolve_audio(vid2)
+                self._streams[vid] = (time.time(), info)
             except Exception as e:
                 GLib.idle_add(lambda: failed(str(e) or e.__class__.__name__) and False)
                 return
@@ -216,6 +218,20 @@ class YtmModel:
             _log(f"{vid}: stream found in {time.time() - t0:.1f}s")
             GLib.idle_add(lambda: done(info) and False)
         threading.Thread(target=work, daemon=True).start()
+
+    def audio_id(self, t: dict) -> str:
+        """The video to play for this track: a music video or upload is swapped for the song's audio version when YouTube Music has one."""
+        if t.get("vtype") in ("", ytm.AUDIO):
+            return t["vid"]
+        try:
+            better = self.api.audio_version(t["vid"])
+        except Exception as e:
+            _log(f"{t['vid']}: no audio version found: {e}")
+            better = ""
+        if better and better != t["vid"]:
+            _log(f"{t['vid']}: playing the audio version {better}")
+            return better
+        return t["vid"]
 
     def prefetch(self, track_id: str) -> None:
         """Look up the song after this one while this one plays, so Next and the end of a song are instant."""
@@ -228,7 +244,7 @@ class YtmModel:
 
         def work():
             try:
-                self._streams[vid] = (time.time(), dlp.resolve_audio(vid))
+                self._streams[vid] = (time.time(), dlp.resolve_audio(self.audio_id(t)))
                 _log(f"{vid}: next song ready in advance")
             except Exception as e:
                 _log(f"{vid}: couldn’t look ahead: {e}")
