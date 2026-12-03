@@ -703,7 +703,7 @@ class _Handler(BaseHTTPRequestHandler):
         except Exception as e:                                    # noqa: BLE001
             print(f"[history] {name} stopped: {e}", file=sys.stderr, flush=True)
 
-    def _serve_retimed(self, head: bool, source: str):
+    def _serve_retimed(self, head: bool, source: str, chunked: bool = True):
         """A live stream passed through ffmpeg (copying, not re-encoding) so the player gets one plain continuous stream whose
         clock starts at zero, instead of an HLS playlist whose pieces start hours in. Some Qt/FFmpeg versions never start the
         clock on those (the picture stays black, nothing plays)."""
@@ -714,8 +714,9 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "video/mp2t")
         self.send_header("Accept-Ranges", "none")
         self.send_header("Cache-Control", "no-cache")
-        self.send_header("Transfer-Encoding", "chunked")         # so a stream that ends (a commercial break, a channel going off air) ends cleanly
-        self.end_headers()
+        if chunked:
+            self.send_header("Transfer-Encoding", "chunked")     # so a stream that ends (a commercial break, a channel going off air) ends cleanly
+        self.end_headers()                                       # not chunked: the stream simply ends when the connection closes (what a GIO/GStreamer player expects of HTTP/1.0)
         self.close_connection = True
         if head:
             return
@@ -766,13 +767,14 @@ class _Handler(BaseHTTPRequestHandler):
                         if not total and not last:                # it gave nothing: go again with the next way, the player is still waiting
                             again = True
                             break
-                        self.wfile.write(b"0\r\n\r\n")            # the closing chunk: the stream really did end
-                        self.wfile.flush()
+                        if chunked:
+                            self.wfile.write(b"0\r\n\r\n")        # the closing chunk: the stream really did end
+                            self.wfile.flush()
                         break
                     if not total:
                         print("[live] ffmpeg is passing the stream through" + (" (without sound)" if no_audio else ""), file=sys.stderr, flush=True)
                     total += len(data)
-                    self.wfile.write(b"%x\r\n" % len(data) + data + b"\r\n")
+                    self.wfile.write(b"%x\r\n" % len(data) + data + b"\r\n" if chunked else data)
                     self.wfile.flush()
             except (OSError, ValueError):                        # the player closed the connection (stop, or a new channel)
                 pass
@@ -897,6 +899,9 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if entry[0] == "retime":
             self._serve_retimed(head, entry[1])
+            return
+        if entry[0] == "passthru":
+            self._serve_retimed(head, entry[1], chunked=False)
             return
         if entry[0] == "vod":
             self._serve_vod(head, entry[1], entry[2])
@@ -1143,7 +1148,7 @@ class StreamProxy:
         s = self._start()
         self._n += 1
         token = f"r{self._n}"
-        s.entries[token] = ("retime", url)                        # type: ignore[attr-defined]
+        s.entries[token] = ("passthru", url)                      # type: ignore[attr-defined]
         return f"http://127.0.0.1:{s.server_address[1]}/{token}/live.ts"
 
     def dvr(self, local_url: str) -> str:

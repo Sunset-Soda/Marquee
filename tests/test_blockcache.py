@@ -91,5 +91,6 @@ def test_passthrough_retries_when_ffmpeg_gives_nothing(monkeypatch, tmp_path):
     url = s.passthrough("http://example.com/a.m3u8")
     with urllib.request.urlopen(url, timeout=20) as r:
         body = r.read()
+        assert r.headers.get("Transfer-Encoding") is None
     s._server.shutdown()
     assert len(body) == 1000

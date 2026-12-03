@@ -32,8 +32,9 @@ def _css() -> None:
 def show_logo(image: Gtk.Image, path: str) -> None:
     """A channel logo at a fixed size. (A Gtk.Picture would grow to the picture's own size, which for a logo can be huge.)"""
     try:
-        image.set_from_paintable(Gdk.Texture.new_from_filename(path))
-    except GLib.Error:
+        with open(path, "rb") as f:
+            image.set_from_paintable(Gdk.Texture.new_from_bytes(GLib.Bytes.new(f.read())))
+    except (GLib.Error, OSError):
         image.clear()
 
 
