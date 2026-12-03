@@ -8,7 +8,7 @@ from gi.repository import Gio, GLib, Gtk
 
 import threading
 
-from ..core import lyrics as ly
+from ..core import lyrics as ly, spectrum
 from ..core.playqueue import PlayQueue
 
 
@@ -33,6 +33,7 @@ class MusicEngine:
         self._lyric_dur = 0.0
         self._refined_for = ""
         self.lyrics_listeners: list = []
+        self._analyzer = None
         GLib.timeout_add(500, self._tick)
 
     # ---- what the bar shows ---------------------------------------------------------------------------
@@ -166,7 +167,22 @@ class MusicEngine:
         self.pq.start(ids, ids[index])
         self.play(ids[index])
 
+    def bands(self) -> list[float]:
+        """Audio levels at the playing position for the visualiser (resting bars when ffmpeg is missing)."""
+        try:
+            if self._analyzer:
+                return self._analyzer.bands(self.position()) if self.playing else self._analyzer.rest()
+        except Exception:
+            pass
+        return [0.0] * spectrum.BANDS
+
+    def _stop_analyzer(self) -> None:
+        if self._analyzer:
+            self._analyzer.stop()
+            self._analyzer = None
+
     def _drop_media(self) -> None:
+        self._stop_analyzer()
         if self.media is not None:
             self.media.set_playing(False)
             self.media.clear()
@@ -185,7 +201,13 @@ class MusicEngine:
         if self.current != track_id:                     # you picked something else while this was loading
             return
         ytm = self.win.ytm
-        media = self.media = Gtk.MediaFile.new_for_file(Gio.File.new_for_uri(ytm.address(info)))
+        addr = ytm.address(info)
+        media = self.media = Gtk.MediaFile.new_for_file(Gio.File.new_for_uri(addr))
+        if spectrum.available():
+            try:
+                self._analyzer = spectrum.Analyzer(addr).start()           # the levels are read from the stream itself
+            except Exception:
+                self._analyzer = None
         media.set_volume(self.volume)
         media.connect("notify::ended", lambda m, _p: m.get_ended() and self.next(True))
         media.connect("notify::error", lambda m, _p: m.get_error() and self._failed(track_id, m.get_error().message))
