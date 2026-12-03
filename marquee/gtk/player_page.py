@@ -342,6 +342,7 @@ class PlayerPage(Adw.NavigationPage):
             self.hooks.release_player(self)
         if self._hide_id:
             GLib.source_remove(self._hide_id)
+            self._hide_id = 0
         if self.win.is_fullscreen():
             self.win.set_fullscreened(False)
         if self.media is not None:

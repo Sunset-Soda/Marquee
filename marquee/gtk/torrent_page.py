@@ -4,11 +4,17 @@ from __future__ import annotations
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
 
 def speed(b: float) -> str:
     return f"{b / 1048576:.1f} MB/s" if b > 1048576 else f"{round(b / 1024)} KB/s"
+
+
+class FileRow(GObject.Object):
+    def __init__(self, f: dict):
+        super().__init__()
+        self.index, self.name, self.size = f["index"], f["name"], f["size"]
 
 
 class TorrentPage(Adw.Bin):
@@ -52,10 +58,18 @@ class TorrentPage(Adw.Bin):
         self.headline = Gtk.Label(xalign=0, ellipsize=2, css_classes=["heading"])
         self.bar = Gtk.ProgressBar()
         self.detail = Gtk.Label(xalign=0, css_classes=["dim-label"])
-        self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
-        self.list.add_css_class("boxed-list")
-        self.list.connect("row-activated", lambda lb, r: self.model.choose(r.index))
-        self.scroll = Gtk.ScrolledWindow(child=self.list, min_content_height=200, max_content_height=420, propagate_natural_height=True)
+        # a torrent can hold thousands of videos: a list that only builds the rows on screen
+        self.store = Gio.ListStore(item_type=FileRow)
+        factory = Gtk.SignalListItemFactory()
+        factory.connect("setup", self._setup)
+        factory.connect("bind", self._bind)
+        self.list = Gtk.ListView(model=Gtk.NoSelection(model=self.store), factory=factory, single_click_activate=True)
+        self.list.add_css_class("rich-list")
+        self.list.connect("activate", lambda lv, pos: self.model.choose(self.store.get_item(pos).index))
+        self.scroll = Gtk.ScrolledWindow(child=self.list, min_content_height=320, vexpand=False)
+        self.scroll.set_size_request(-1, 360)
+        self.scroll.add_css_class("card")
+        self._playing = ""
         buttons = Gtk.Box(spacing=6)
         self.again = Gtk.Button(label="Play again")
         self.again.connect("clicked", lambda *_: self.model.replay())
@@ -124,15 +138,31 @@ class TorrentPage(Adw.Bin):
         self.scroll.set_visible(m.phase != "metadata")
         self.again.set_visible(m.phase == "playing")
         self.other.set_visible(m.phase in ("playing", "buffering"))
-        sig = (tuple(f["index"] for f in m.files), m.playing)
-        if sig != self._sig:                                     # the list is only rebuilt when it, or what plays, changes
-            self._sig = sig
-            while (c := self.list.get_first_child()):
-                self.list.remove(c)
-            for f in m.files:
-                r = Adw.ActionRow(title=GLib.markup_escape_text(f["name"]), subtitle=f"{f['size'] / 1048576:.0f} MB", activatable=True)
-                r.index = f["index"]
-                if m.playing == f["name"]:
-                    r.add_prefix(Gtk.Image.new_from_icon_name("media-playback-start-symbolic"))
-                self.list.append(r)
+        files = tuple(f["index"] for f in m.files)
+        if files != self._sig:                                   # a new list
+            self._sig = files
+            self.store.remove_all()
+            self.store.splice(0, 0, [FileRow(f) for f in m.files])
+            self._playing = ""
+        if m.playing != self._playing:                           # only the rows on screen are redone, to move the play mark
+            self._playing = m.playing
+            n = self.store.get_n_items()
+            if n:
+                self.store.items_changed(0, n, n)
         return False
+
+    def _setup(self, factory, li) -> None:
+        box = Gtk.Box(spacing=8, margin_top=8, margin_bottom=8, margin_start=12, margin_end=12)
+        mark = Gtk.Image(icon_name="media-playback-start-symbolic", pixel_size=16)
+        name = Gtk.Label(xalign=0, hexpand=True, ellipsize=2)
+        size = Gtk.Label(css_classes=["dim-label"])
+        for w in (mark, name, size):
+            box.append(w)
+        box.mark, box.name, box.size = mark, name, size
+        li.set_child(box)
+
+    def _bind(self, factory, li) -> None:
+        box, f = li.get_child(), li.get_item()
+        box.name.set_text(f.name)
+        box.size.set_text(f"{f.size / 1048576:.0f} MB")
+        box.mark.set_opacity(1.0 if f.name == self.model.playing else 0.0)
