@@ -122,7 +122,7 @@ class Selection:
     def buffered(self) -> bool:
         """Enough of the beginning has arrived to open the player, and the end too for an .mp4 (which may keep its index
         there, and a player that has to wait for it gives up)."""
-        a, b = self._pieces(0, min(self.size, HEAD_BYTES))
+        a, b = self._pieces(0, min(self.size, self.t.head_bytes))
         if not all(self.t.h.have_piece(p) for p in range(a, b + 1)):
             return False
         if self.needs_tail():
@@ -133,7 +133,7 @@ class Selection:
     def start_progress(self) -> tuple[int, int]:
         """(bytes that have arrived of what is needed before the player opens, that many bytes), for a progress bar.
         Counts the pieces still arriving too, so the bar moves while a big piece is on its way."""
-        head = min(self.size, HEAD_BYTES)
+        head = min(self.size, self.t.head_bytes)
         need = head + (min(self.size, TAIL_BYTES) if self.needs_tail() else 0)
         try:
             have = int(self.t.h.file_progress()[self.index])
@@ -148,7 +148,7 @@ class Selection:
 
     def missing(self) -> str:
         """Which of the pieces needed to open the player have not arrived (for the log)."""
-        a, b = self._pieces(0, min(self.size, HEAD_BYTES))
+        a, b = self._pieces(0, min(self.size, self.t.head_bytes))
         c, d = self._pieces(max(0, self.size - TAIL_BYTES), min(self.size, TAIL_BYTES))
         h = self.t.h
         mh = [p for p in range(a, b + 1) if not h.have_piece(p)]
@@ -194,6 +194,7 @@ class Torrent:
         self.piece_len = 1
         self.files: list[tuple[str, int, int]] = []     # (name, size, offset) for every file in the torrent
         self.current: Selection | None = None
+        self.head_bytes = HEAD_BYTES                    # how much of the start must be here before the player opens
         self.always_tail = False                        # open only once the end of the file is here too, whatever the format
         self._stop = threading.Event()
 
@@ -239,7 +240,7 @@ class Torrent:
         Priority 5: after what is playing (7), before the rest of the file in order (4)."""
         name, size, offset = self.files[index]
         first, last = offset // self.piece_len, (offset + max(1, size) - 1) // self.piece_len
-        head = range(first, min(last, first + max(2, HEAD_BYTES // self.piece_len)) + 1)
+        head = range(first, min(last, first + max(2, self.head_bytes // self.piece_len)) + 1)
         tail = range(max(first, (offset + max(0, size - TAIL_BYTES)) // self.piece_len), last + 1)
         for p in sorted(set(head) | (set(tail) if may_need_tail(name) else set())):
             if not self.h.have_piece(p):
@@ -262,7 +263,7 @@ class Torrent:
             pass
         sel = self.current = Selection(self, index, name, size, offset)
         first, last = offset // self.piece_len, (offset + max(1, size) - 1) // self.piece_len
-        head = list(range(first, min(last, first + max(2, HEAD_BYTES // self.piece_len)) + 1))
+        head = list(range(first, min(last, first + max(2, self.head_bytes // self.piece_len)) + 1))
         tail = list(range(max(first, (offset + max(0, size - TAIL_BYTES)) // self.piece_len), last + 1))  # an .mp4 keeps its index here
         want_first(self.h, head)
         if may_need_tail(name):

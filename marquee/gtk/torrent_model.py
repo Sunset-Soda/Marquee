@@ -64,6 +64,7 @@ class TorrentModel:
             except RuntimeError as e:
                 GLib.idle_add(self._failed, token, str(e))
                 return
+            t.head_bytes = 2 * 1024 * 1024                  # GStreamer opens a file on far less than the 8 MB the KDE player wants; reads past it wait for their pieces
             t.always_tail = True                            # GStreamer reads the end of the file at once, so that has to be here first
             _log("started; waiting for the file list")
             try:

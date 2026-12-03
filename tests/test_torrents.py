@@ -180,3 +180,13 @@ class AlwaysTailTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_smaller_head_opens_sooner(self):
+        t, h, _ = make([("S/ep.mkv", 20_000_000)], pl=1_000_000)
+        t.wait_metadata(1)
+        t.head_bytes = 2 * 1024 * 1024
+        sel = t.select(0)
+        h.have = {0, 1, 2}                                  # 2 MiB reaches into piece 2
+        self.assertTrue(sel.buffered())
+        h.have = {0, 1}
+        self.assertFalse(sel.buffered())
