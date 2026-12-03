@@ -86,7 +86,8 @@ class TorrentModel:
                     last = time.time()
                     sel = t.current
                     ok = bool(sel and sel.buffered())
-                    GLib.idle_add(self._tick, token, dict(t.status(), buffered=ok, sel=sel.index if sel else -1))
+                    GLib.idle_add(self._tick, token, dict(t.status(), buffered=ok, sel=sel.index if sel else -1,
+                                                          start=sel.start_progress() if sel else (0, 0)))
                     if sel and not ok and self.phase == "buffering":
                         _log(f"getting the start and end of {sel.name.rsplit('/', 1)[-1]}: {sel.missing()}")
                 time.sleep(0.2)
@@ -169,7 +170,7 @@ class TorrentModel:
         if token != self.token:
             return False
         t = self.engine.current
-        self.info = {"peers": st.get("peers", 0), "down": st.get("down", 0.0), "progress": st.get("progress", 0.0), "state": st.get("state", "")}
+        self.info = {"peers": st.get("peers", 0), "down": st.get("down", 0.0), "progress": st.get("progress", 0.0), "state": st.get("state", ""), "start": st.get("start", (0, 0))}
         if st.get("buffered") and self.phase == "buffering" and t and t.current and t.current.index == st.get("sel") == self._want and not self._opened:
             self._opened = True
             self.phase = "playing"

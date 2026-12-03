@@ -132,9 +132,14 @@ class TorrentPage(Adw.Bin):
         if m.phase == "metadata":
             self.detail.set_text("Finding people who share it…")
         else:
-            self.bar.set_fraction(float(m.info.get("progress", 0.0)))
-            self.detail.set_text(("Getting the start of the video…  " if m.phase == "buffering" else "")
-                                 + f"{speed(m.info.get('down', 0.0))}  ·  {m.info.get('peers', 0)} peers")
+            have, need = m.info.get("start", (0, 0))
+            if m.phase == "buffering" and need:             # the bar is what the player is waiting for, not the whole file
+                self.bar.set_fraction(have / need)
+                lead = f"Getting the start of the video: {have / 1048576:.0f} of {need / 1048576:.0f} MB  ·  "
+            else:
+                self.bar.set_fraction(float(m.info.get("progress", 0.0)))
+                lead = ""
+            self.detail.set_text(lead + f"{speed(m.info.get('down', 0.0))}  ·  {m.info.get('peers', 0)} peers")
         self.scroll.set_visible(m.phase != "metadata")
         self.again.set_visible(m.phase == "playing")
         self.other.set_visible(m.phase in ("playing", "buffering"))

@@ -127,6 +127,14 @@ class Selection:
             return all(self.t.h.have_piece(p) for p in range(c, d + 1))
         return True
 
+    def start_progress(self) -> tuple[int, int]:
+        """(bytes of the start that have arrived, bytes needed before the player opens), counted in whole pieces, for a progress bar."""
+        pl = self.t.piece_len
+        a, b = self._pieces(0, min(self.size, HEAD_BYTES))
+        need = min(self.size, HEAD_BYTES)
+        have = min(need, sum(pl for p in range(a, b + 1) if self.t.h.have_piece(p)))
+        return have, need
+
     def missing(self) -> str:
         """Which of the pieces needed to open the player have not arrived (for the log)."""
         a, b = self._pieces(0, min(self.size, HEAD_BYTES))
