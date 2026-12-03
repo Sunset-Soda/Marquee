@@ -27,6 +27,7 @@ class TorrentModel:
         self.info: dict = {}
         self.files: list[dict] = []
         self._opened = False
+        self._want = -1                     # the file chosen last, so a tick that still sees the one before doesn't open that
         self._player = None                 # the player page showing a video of this torrent, if one is open
 
     @property
@@ -98,20 +99,32 @@ class TorrentModel:
         self.changed()
 
     def choose(self, index: int) -> None:
-        """Play this file of the torrent (its number from `files`)."""
+        """Play this file of the torrent (its number from `files`). The asking of pieces is done off the UI thread: with a small
+        piece size that is hundreds of calls into libtorrent, and the window would freeze for each."""
         t = self.engine.current
         if not t:
             return
-        sel = t.select(index)
+        token = self.token
         self.phase = "buffering"
         self._opened = False
-        _log(f"playing {sel.name} ({sel.size / 1e6:.0f} MB)")
+        self._want = index
         self.changed()
-        if sel.buffered():                                  # fetched ahead while the last one played: open at once
+
+        def work():
+            sel = t.select(index)
+            _log(f"playing {sel.name} ({sel.size / 1e6:.0f} MB)")
+            GLib.idle_add(self._chosen, token, sel, sel.buffered())
+        threading.Thread(target=work, daemon=True).start()
+
+    def _chosen(self, token: int, sel, ready: bool) -> bool:
+        if token != self.token or self._opened:
+            return False
+        if ready:                                           # fetched ahead while the last one played: open at once
             self._opened = True
             self.phase = "playing"
             self.changed()
             self._open_player(sel)
+        return False
 
     def step(self, page, delta: int) -> bool:
         """The next (1) or previous (-1) video in the torrent (asked by the player). False when there is none."""
@@ -157,7 +170,7 @@ class TorrentModel:
             return False
         t = self.engine.current
         self.info = {"peers": st.get("peers", 0), "down": st.get("down", 0.0), "progress": st.get("progress", 0.0), "state": st.get("state", "")}
-        if st.get("buffered") and self.phase == "buffering" and t and t.current and t.current.index == st.get("sel") and not self._opened:
+        if st.get("buffered") and self.phase == "buffering" and t and t.current and t.current.index == st.get("sel") == self._want and not self._opened:
             self._opened = True
             self.phase = "playing"
             self.changed()
@@ -177,9 +190,11 @@ class TorrentModel:
             self.win.play_torrent(item)
         torrent = self.engine.current
         if torrent:
-            nxt = torrent.neighbor(sel.index, 1)
-            if nxt is not None:
-                torrent.prefetch(nxt)
+            def ahead():                                    # the next video's start and end, quietly, while this one plays
+                nxt = torrent.neighbor(sel.index, 1)
+                if nxt is not None:
+                    torrent.prefetch(nxt)
+            threading.Thread(target=ahead, daemon=True).start()
 
     # ---- what the player page calls (the same few as the YouTube model) ---------------------------------------
     def register_player(self, key: str, page) -> None:
