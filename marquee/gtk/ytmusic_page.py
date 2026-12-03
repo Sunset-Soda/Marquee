@@ -67,9 +67,9 @@ def set_cover(img: Gtk.Image, url: str) -> None:
         thumbs.get(url, show)
 
 
-def label(text: str, *classes: str, lines: int = 1, bold: bool = False) -> Gtk.Label:
+def label(text: str, *classes: str, lines: int = 1, bold: bool = False, chars: int = -1) -> Gtk.Label:
     lab = Gtk.Label(label=text, xalign=0, ellipsize=Pango.EllipsizeMode.END, lines=lines, wrap=lines > 1,
-                    wrap_mode=Pango.WrapMode.WORD_CHAR, max_width_chars=1 if lines == 1 else -1)
+                    wrap_mode=Pango.WrapMode.WORD_CHAR, max_width_chars=1 if lines == 1 else chars)
     for c in classes:
         lab.add_css_class(c)
     if bold:
@@ -243,14 +243,14 @@ class YtMusicPage(Adw.Bin):
 
     def _tiles(self, items: list[dict], kind: str) -> Gtk.FlowBox:
         flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, min_children_per_line=1, max_children_per_line=8,
-                           column_spacing=12, row_spacing=16, valign=Gtk.Align.START, halign=Gtk.Align.FILL)
+                           column_spacing=12, row_spacing=16, valign=Gtk.Align.START, halign=Gtk.Align.START)
         for it in items:
             btn = Gtk.Button(has_frame=False)
             btn.add_css_class("flat")
-            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, width_request=TILE)
+            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, width_request=TILE, halign=Gtk.Align.START)
             col.append(cover(TILE, it.get("cover", ""), round_=(kind == "artists")))
             title = it.get("title") or it.get("name") or ""
-            col.append(label(title, lines=2, bold=True))
+            col.append(label(title, lines=2, bold=True, chars=16))      # a long title must not make every tile wide
             if kind == "albums":
                 sub = " · ".join(x for x in (it.get("artist", ""), it.get("year", "")) if x)
             elif kind == "albums_a":

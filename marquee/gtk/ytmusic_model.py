@@ -132,6 +132,8 @@ class YtmModel:
             self.loaded.add(kind)
             if kind == "songs":
                 self._remember(data)
+                if data:
+                    self.prefetch(data[0]["id"])       # the top song is the likeliest click: have its stream ready
         self.job(f"s:{kind}", lambda: self.api.search(q, kind), done)
 
     # ---- album, artist and playlist pages --------------------------------------------------------------
@@ -145,6 +147,9 @@ class YtmModel:
             page["loading"] = False
             self._remember(data.get("tracks"))
             self._remember(data.get("songs"))
+            first = (data.get("tracks") or data.get("songs") or [None])[0]
+            if first:
+                self.prefetch(first["id"])
         self.job(f"v:{key}", fn, done)
         self.changed()
 
