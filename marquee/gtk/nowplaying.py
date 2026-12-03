@@ -110,7 +110,7 @@ class NowPlayingPage(Adw.Bin):
         dbl.connect("pressed", lambda g, n, *_: n == 2 and self.music.set_offset(0.0))
         self.offset.add_controller(dbl)
         right.append(self.offset_row)
-        self.revealer = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_LEFT, child=right, reveal_child=self.music.lyrics_on, hexpand=True)
+        self.revealer = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_LEFT, child=right, reveal_child=self.music.lyrics_on, hexpand=self.music.lyrics_on)
         body.append(self.revealer)
         self.full_viz = Visualizer(True)                         # without them it runs the width of the window behind the cover
         self.full_viz.set_valign(Gtk.Align.START)
@@ -185,6 +185,7 @@ class NowPlayingPage(Adw.Bin):
     def _lyrics(self) -> None:
         m = self.music
         self.revealer.set_reveal_child(m.lyrics_on)
+        self.revealer.set_hexpand(m.lyrics_on)               # a closed one must not take half the page: the cover is centred without lyrics
         self.lyrics.set_lyrics(m.lyric_rows, m.lyric_synced, m.lyric_status)
         self.offset_row.set_visible(m.lyric_synced)
         o = m.lyric_offset
