@@ -28,74 +28,47 @@ def _css() -> None:
     Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
 
-class Clip(Gtk.Widget):
-    """Shows only the left part of its one child, so a bright copy of a line can be revealed as the line is sung."""
-    __gtype_name__ = "MarqueeLyricClip"
-
-    def __init__(self, child: Gtk.Widget):
-        super().__init__()
-        self.set_layout_manager(Gtk.BinLayout())
-        child.set_parent(self)
-        self.child = child
-        self.reveal = 0                       # pixels from the left that are shown
-        self.set_can_target(False)
-
-    def do_snapshot(self, snap: Gtk.Snapshot) -> None:
-        if self.reveal > 0:
-            snap.push_clip(Graphene.Rect().init(0, 0, self.reveal, self.get_height()))
-            self.snapshot_child(self.child, snap)
-            snap.pop()
-
-    def do_dispose(self) -> None:
-        self.child.unparent()
-
-
-class LyricLine(Gtk.Overlay):
-    """One line of lyrics: the dim text, and over it a white copy revealed from the left as the line is sung."""
+class LyricLine(Gtk.Label):
+    """One line of lyrics. The part being sung is painted white by a text attribute, which grows from the left as the line goes by."""
 
     def __init__(self, text: str, px: int, synced: bool):
-        super().__init__()
-        self.synced = synced
+        super().__init__(label=text or "♪", xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, hexpand=True)
+        self.synced = self.bright = synced
         self.text = text or "♪"
         self.state = 0                      # 0 not yet, 1 sung, 2 being sung
-        self.progress = 0.0
-        self.base = self._label()
-        self.base.add_css_class("lyr-" + ("plain" if not synced else "dim"))
-        self.set_child(self.base)
-        self.bright = None
-        if synced:
-            self.bright = self._label()
-            self.bright.add_css_class("lyr-bright")
-            self.clip = Clip(self.bright)
-            self.add_overlay(self.clip)
-        self.set_px(px)
+        self.px = px
+        self._swept = -1
+        self.add_css_class("lyr")
+        self.add_css_class("lyr-plain" if not synced else "lyr-dim")
+        self._attrs(0)
 
-    def _label(self) -> Gtk.Label:
-        lab = Gtk.Label(label=self.text, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, hexpand=True)
-        lab.add_css_class("lyr")
-        return lab
+    def _attrs(self, n: int) -> None:
+        attrs = Pango.AttrList()
+        attrs.insert(Pango.attr_size_new_absolute(self.px * Pango.SCALE))
+        attrs.insert(Pango.attr_weight_new(Pango.Weight.BOLD))
+        if n > 0:
+            at = Pango.attr_foreground_new(65535, 65535, 65535)
+            at.start_index, at.end_index = 0, len(self.text[:n].encode())
+            attrs.insert(at)
+        self.set_attributes(attrs)
 
     def set_px(self, px: int) -> None:
-        attrs = Pango.AttrList()
-        attrs.insert(Pango.attr_size_new_absolute(px * Pango.SCALE))
-        attrs.insert(Pango.attr_weight_new(Pango.Weight.BOLD))
-        for lab in (self.base, self.bright):
-            if lab:
-                lab.set_attributes(attrs)
+        if px != self.px:
+            self.px = px
+            self._attrs(max(0, self._swept))
 
     def set_state(self, state: int, progress: float = 0.0) -> None:
         if state != self.state:
-            self.state = state
+            self.state, self._swept = state, -1
             for c in ("lyr-dim", "lyr-sung"):
-                self.base.remove_css_class(c)
-            self.base.add_css_class("lyr-sung" if state == 1 else "lyr-dim")
-            if state != 2:
-                self.clip.reveal = 0
-        if self.bright and state == 2:
-            self.progress = progress
-            width = self.base.get_layout().get_pixel_size()[0]          # the widest line, as in the Qt version
-            self.clip.reveal = int(width * progress)
-            self.clip.queue_draw()
+                self.remove_css_class(c)
+            self.add_css_class("lyr-sung" if state == 1 else "lyr-dim")
+            self._attrs(0)
+        if state == 2:
+            n = int(progress * len(self.text))
+            if n != self._swept:
+                self._swept = n
+                self._attrs(n)
 
 
 class LyricsView(Gtk.Overlay):
@@ -157,6 +130,8 @@ class LyricsView(Gtk.Overlay):
 
     # ---- the lines --------------------------------------------------------------------------------------
     def set_lyrics(self, rows: list[dict], synced: bool, status: str) -> None:
+        if synced and rows and rows[0]["t"] > 2.0:
+            rows = [{"t": 0.0, "text": ""}] + rows          # the lead-in: a ♪ until the first words, as in the Qt version
         if rows != self.rows or synced != self.synced:
             self.rows, self.synced, self.current = rows, synced, -1
             child = self.box.get_first_child()
