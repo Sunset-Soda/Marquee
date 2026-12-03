@@ -19,6 +19,10 @@ from .torrent_model import TorrentModel
 from .torrent_page import TorrentPage
 from .youtube_model import YoutubeModel
 from .youtube_page import YoutubePage
+from .music import MusicEngine
+from .miniplayer import MiniPlayer
+from .ytmusic_model import YtmModel
+from .ytmusic_page import YtMusicPage
 from .preferences import apply_scheme, open_preferences
 from .updates import Updates
 
@@ -74,6 +78,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.yt = YoutubeModel(self)
         self.player = None                                    # the player page that is on screen, which the media keys answer
         self.mpris = Mpris(self.media_command)
+        self.ytm = YtmModel(self)
+        self.music = MusicEngine(self)                        # the song that is playing, whatever page you are on
         self.torrents = TorrentModel(self)
         self.live = LiveModel(self)
         self.connect("close-request", lambda *_: (self.yt.quit(), self.torrents.quit(), False)[2])
@@ -91,7 +97,11 @@ class MainWindow(Adw.ApplicationWindow):
         self.content.set_child(self.stack)
         self.split.set_content(self.content)
         root = Adw.NavigationPage(title="Marquee")
-        root.set_child(self.split)
+        frame = Adw.ToolbarView()
+        frame.set_content(self.split)
+        frame.add_bottom_bar(MiniPlayer(self))               # shows while music plays
+        root.set_child(frame)
+        self.nav.connect("pushed", lambda *_: self.music.pause())      # a video's sound takes over from the music
         self.nav.add(root)
         self.set_content(self.toasts)
 
@@ -102,8 +112,10 @@ class MainWindow(Adw.ApplicationWindow):
         self.stack.add_named(TorrentPage(self), "torrents")
         self.live_page = LivePage(self)
         self.stack.add_named(self.live_page, "live")
+        self.ytm_page = YtMusicPage(self)
+        self.stack.add_named(self.ytm_page, "ytmusic")
         for sid, title, icon in ONLINE:
-            if sid not in ("youtube", "torrents", "live"):
+            if sid not in ("youtube", "torrents", "live", "ytmusic"):
                 self.stack.add_named(self._soon(title, icon), sid)
 
         # Look for artwork that is missing, as the app opens (items already tried are skipped). Quietly: no toast.
@@ -204,6 +216,8 @@ class MainWindow(Adw.ApplicationWindow):
                 self.youtube_page.opened()
             elif sid == "live":
                 self.live_page.opened()
+            elif sid == "ytmusic":
+                self.ytm_page.opened()
             if sid != "live":
                 self.live_page.stop_preview()
         if self.split.get_collapsed():
@@ -231,6 +245,8 @@ class MainWindow(Adw.ApplicationWindow):
     def media_command(self, cmd: str) -> bool:
         p = self.player
         if p is None:
+            if self.music.active:
+                self.music.command(cmd)
             return False
         m = p.media
         if cmd == "playpause":
