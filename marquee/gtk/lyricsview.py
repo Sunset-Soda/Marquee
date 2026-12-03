@@ -18,7 +18,7 @@ def _css() -> None:
     from gi.repository import Gdk
     prov = Gtk.CssProvider()
     prov.load_from_string("""
-        label.np-line { font-size: 26px; font-weight: 800; color: rgba(255,255,255,0.9); }
+        label.np-line { font-size: 32px; font-weight: 800; color: rgba(255,255,255,0.9); }
         label.np-line.timed { color: rgba(255,255,255,0.35); }
         label.np-line.timed.sung { color: rgba(255,255,255,0.6); }
         label.np-line.timed.now { color: white; }

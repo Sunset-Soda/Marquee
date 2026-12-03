@@ -70,9 +70,15 @@ class MiniPlayer(Gtk.Revealer):
         self.repeat.add_css_class("flat")
         self.repeat.connect("clicked", lambda *_: self._cycle())
         bar.append(self.repeat)
+        self.lyr = Gtk.ToggleButton(icon_name="format-justify-left-symbolic", tooltip_text="Lyrics", valign=Gtk.Align.CENTER)
+        self.lyr.add_css_class("flat")
+        self.lyr.connect("toggled", lambda b: b.get_active() != self.music.lyrics_on and self._lyrics(b.get_active()))
+        bar.append(self.lyr)
         self.volume = Gtk.VolumeButton(value=1.0, valign=Gtk.Align.CENTER)
         self.volume.connect("value-changed", lambda _b, v: self.music.set_volume(v))
         bar.append(self.volume)
+        self.chev = button("go-up-symbolic", "Now Playing", lambda: self.win.toggle_now_playing())
+        bar.append(self.chev)
         bar.append(button("window-close-symbolic", "Stop", self.music.stop))
 
         frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -80,6 +86,11 @@ class MiniPlayer(Gtk.Revealer):
         frame.append(bar)
         self.set_child(frame)
         self.music.listeners.append(self.refresh)
+
+    def _lyrics(self, on: bool) -> None:
+        self.music.set_lyrics_on(on)
+        if on:
+            self.win.open_now_playing()                    # lyrics are on the Now Playing page
 
     def _cycle(self) -> None:
         mode = self.music.cycle_repeat()
@@ -112,5 +123,9 @@ class MiniPlayer(Gtk.Revealer):
         self.dur.set_label(clock(d) if d else "")
         if d > 0:
             self.scale.set_value(min(p / d, 1.0))
+        if self.lyr.get_active() != m.lyrics_on:
+            self.lyr.set_active(m.lyrics_on)
+        showing = self.win.stack.get_visible_child_name() == "nowplaying"
+        self.chev.set_icon_name("go-down-symbolic" if showing else "go-up-symbolic")
         if self.shuffle.get_active() != m.pq.shuffle:
             self.shuffle.set_active(m.pq.shuffle)

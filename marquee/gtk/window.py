@@ -112,6 +112,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.stack.add_named(TorrentPage(self), "torrents")
         self.live_page = LivePage(self)
         self.stack.add_named(self.live_page, "live")
+        from .nowplaying import NowPlayingPage
+        self.now_page = NowPlayingPage(self)
+        self.stack.add_named(self.now_page, "nowplaying")
         self.ytm_page = YtMusicPage(self)
         self.stack.add_named(self.ytm_page, "ytmusic")
         for sid, title, icon in ONLINE:
@@ -266,9 +269,22 @@ class MainWindow(Adw.ApplicationWindow):
         return False
 
     def open_now_playing(self) -> None:
-        from .nowplaying import NowPlayingPage
-        if self.music.active and not isinstance(self.nav.get_visible_page(), (NowPlayingPage, PlayerPage)):
-            self.nav.push(NowPlayingPage(self))
+        """The song that is playing, big, in the window's content area (the sidebar and the bar stay)."""
+        if self.music.active and self.stack.get_visible_child_name() != "nowplaying":
+            self._before = self.stack.get_visible_child_name()
+            self.stack.set_visible_child_name("nowplaying")
+            self.music.changed()
+
+    def close_now_playing(self) -> None:
+        if self.stack.get_visible_child_name() == "nowplaying":
+            self.stack.set_visible_child_name(getattr(self, "_before", "") or "library")
+            self.music.changed()
+
+    def toggle_now_playing(self) -> None:
+        if self.stack.get_visible_child_name() == "nowplaying":
+            self.close_now_playing()
+        else:
+            self.open_now_playing()
 
     def play_video(self, item) -> None:
         """A YouTube video that is ready to play."""
