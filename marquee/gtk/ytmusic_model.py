@@ -222,7 +222,7 @@ class YtmModel:
 
     def audio_id(self, t: dict) -> str:
         """The video to play for this track: a music video or upload is swapped for the song's audio version when YouTube Music has one."""
-        if t.get("vtype") in ("", ytm.AUDIO):
+        if t.get("vtype") == ytm.AUDIO:                  # (an album's songs don't say which kind they are: ask)
             return t["vid"]
         try:
             better = self.api.audio_version(t["vid"])
