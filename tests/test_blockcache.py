@@ -78,3 +78,18 @@ def test_passthrough_gives_a_local_stream_address(monkeypatch):
     url = s.passthrough("http://example.com/a.m3u8")
     assert url.startswith("http://127.0.0.1:") and url.endswith("/live.ts")
     s._server.shutdown()
+
+
+def test_passthrough_retries_when_ffmpeg_gives_nothing(monkeypatch, tmp_path):
+    """A fake ffmpeg that only works once told to drop the sound: the stream still arrives, after the retries."""
+    import stat
+    fake = tmp_path / "ffmpeg"
+    fake.write_text('#!/bin/sh\ncase "$*" in *0:a:0*) exit 1;; esac\nprintf "%01000d" 7\n')
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setattr(sp, "ffmpeg_path", lambda: str(fake))
+    s = sp.StreamProxy()
+    url = s.passthrough("http://example.com/a.m3u8")
+    with urllib.request.urlopen(url, timeout=20) as r:
+        body = r.read()
+    s._server.shutdown()
+    assert len(body) == 1000

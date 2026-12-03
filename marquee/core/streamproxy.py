@@ -728,47 +728,63 @@ class _Handler(BaseHTTPRequestHandler):
         ent = self.server.entries.get(m.group(1)) if m else None   # type: ignore[attr-defined]
         if ent and (ent[0] in ("hls", "vod") or (ent[0] == "live" and "from=" in source)):
             first = ["-live_start_index", "0", "-analyzeduration", "1500000", "-probesize", "1500000"]                    # start at the first piece listed (a rewound spot), not three from the end
-        if not first and not m and not dash:                      # a channel's own address: don't spend long looking at it before passing it on
-            first = ["-analyzeduration", "2000000", "-probesize", "2000000", "-fflags", "+genpts+discardcorrupt"]
-        if dash:                                                  # numbered pieces: the picture and the sound arrive separately
-            q = dash.group(2) or ""
-            quick = ["-analyzeduration", "1500000", "-probesize", "1500000", "-f", "mp4"]
-            cmd = [exe, "-hide_banner", "-loglevel", "error", "-nostdin", *quick, "-i", f"{dash.group(1)}/v.mp4{q}",
-                   *quick, "-i", f"{dash.group(1)}/a.mp4{q}", "-map", "0:v:0", "-map", "1:a:0",
-                   "-c", "copy", "-flush_packets", "1", "-f", "mpegts", "pipe:1"]
-        else:
-            cmd = [exe, "-hide_banner", "-loglevel", "error", "-nostdin", *first, "-i", source, "-map", "0:v:0", "-map", "0:a:0?",
-                   "-c", "copy", "-flush_packets", "1", "-f", "mpegts", "pipe:1"]
-        try:
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
-        except OSError as e:
-            print(f"[live] could not start ffmpeg: {e}", file=sys.stderr, flush=True)
-            return
-        self._watch_client(proc)
-        threading.Thread(target=lambda: [print(f"[live] ffmpeg: {ln.decode('utf-8', 'replace').rstrip()}", file=sys.stderr, flush=True)
-                                         for ln in proc.stderr], daemon=True).start()
-        total = 0
-        try:
-            fd = proc.stdout.fileno()
-            while True:
-                data = os.read(fd, 64 * 1024)
-                if not data:
-                    self.wfile.write(b"0\r\n\r\n")                # the closing chunk: the stream really did end
-                    self.wfile.flush()
-                    break
-                if not total:
-                    print("[live] ffmpeg is passing the stream through", file=sys.stderr, flush=True)
-                total += len(data)
-                self.wfile.write(b"%x\r\n" % len(data) + data + b"\r\n")
-                self.wfile.flush()
-        except (OSError, ValueError):                            # the player closed the connection (stop, or a new channel)
-            pass
-        finally:
+        # a channel's own address is tried with ffmpeg's usual look at the stream, then a longer look, then without the sound
+        # (when it can't read the sound's settings it can't write the stream at all)
+        tries: list[tuple[list[str], bool]] = [(first, False)]
+        if not first and not m and not dash:
+            tries = [([], False), (["-analyzeduration", "15000000", "-probesize", "30000000"], False),
+                     (["-analyzeduration", "15000000", "-probesize", "30000000"], True)]
+
+        def command(extra: list[str], no_audio: bool) -> list[str]:
+            if dash:                                              # numbered pieces: the picture and the sound arrive separately
+                q = dash.group(2) or ""
+                quick = ["-analyzeduration", "1500000", "-probesize", "1500000", "-f", "mp4"]
+                return [exe, "-hide_banner", "-loglevel", "error", "-nostdin", *quick, "-i", f"{dash.group(1)}/v.mp4{q}",
+                        *quick, "-i", f"{dash.group(1)}/a.mp4{q}", "-map", "0:v:0", "-map", "1:a:0",
+                        "-c", "copy", "-flush_packets", "1", "-f", "mpegts", "pipe:1"]
+            audio = [] if no_audio else ["-map", "0:a:0?"]
+            return [exe, "-hide_banner", "-loglevel", "error", "-nostdin", *extra, "-i", source, "-map", "0:v:0", *audio,
+                    "-c", "copy", "-flush_packets", "1", "-f", "mpegts", "pipe:1"]
+
+        for n, (extra, no_audio) in enumerate(tries):
+            last = n == len(tries) - 1
             try:
-                proc.kill()
-            except OSError:
+                proc = subprocess.Popen(command(extra, no_audio), stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+            except OSError as e:
+                print(f"[live] could not start ffmpeg: {e}", file=sys.stderr, flush=True)
+                return
+            self._watch_client(proc)
+            threading.Thread(target=lambda proc=proc: [print(f"[live] ffmpeg: {ln.decode('utf-8', 'replace').rstrip()}", file=sys.stderr, flush=True)
+                                                       for ln in proc.stderr], daemon=True).start()
+            total = 0
+            again = False
+            try:
+                fd = proc.stdout.fileno()
+                while True:
+                    data = os.read(fd, 64 * 1024)
+                    if not data:
+                        if not total and not last:                # it gave nothing: go again with the next way, the player is still waiting
+                            again = True
+                            break
+                        self.wfile.write(b"0\r\n\r\n")            # the closing chunk: the stream really did end
+                        self.wfile.flush()
+                        break
+                    if not total:
+                        print("[live] ffmpeg is passing the stream through" + (" (without sound)" if no_audio else ""), file=sys.stderr, flush=True)
+                    total += len(data)
+                    self.wfile.write(b"%x\r\n" % len(data) + data + b"\r\n")
+                    self.wfile.flush()
+            except (OSError, ValueError):                        # the player closed the connection (stop, or a new channel)
                 pass
-            print(f"[live] ffmpeg pass-through ended after {total // 1024} KB", file=sys.stderr, flush=True)
+            finally:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                print(f"[live] ffmpeg pass-through ended after {total // 1024} KB", file=sys.stderr, flush=True)
+            if not again:
+                return
+            print("[live] trying again" + (" without the sound" if tries[n + 1][1] else " with a longer look at the stream"), file=sys.stderr, flush=True)
 
     def _serve_dvr(self, head: bool, token: str):
         """One viewer of a recorded live stream: joins the pieces `back` seconds behind live and passes them on as one stream."""
