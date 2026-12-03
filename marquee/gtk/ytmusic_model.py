@@ -221,18 +221,30 @@ class YtmModel:
         threading.Thread(target=work, daemon=True).start()
 
     def audio_id(self, t: dict) -> str:
-        """The video to play for this track: a music video or upload is swapped for the song's audio version when YouTube Music has one."""
+        """The video to play for this track: when it may be a music video, the song's own audio version is found and used instead."""
         if t.get("vtype") == ytm.AUDIO:                  # (an album's songs don't say which kind they are: ask)
             return t["vid"]
+        vid = t["vid"]
         try:
-            better = self.api.audio_version(t["vid"])
+            better = self.api.audio_version(vid)
         except Exception as e:
-            _log(f"{t['vid']}: no audio version found: {e}")
+            _log(f"{vid}: no audio version found: {e}")
             better = ""
-        if better and better != t["vid"]:
-            _log(f"{t['vid']}: playing the audio version {better}")
+        if better and better != vid:
+            _log(f"{vid}: playing the audio version {better}")
             return better
-        return t["vid"]
+        try:                                              # a single's page can list the video itself: look the song up by name
+            same = lambda a, b: " ".join(str(a).lower().split()) == " ".join(str(b).lower().split())
+            rows = self.api.search(f"{t.get('title', '')} {t.get('artist', '')}".strip(), "songs", limit=10)
+            for want in (ytm.AUDIO, ""):
+                for r in rows:
+                    if r["vid"] != vid and r.get("vtype") == want and same(r["title"], t.get("title", "")) and same(r["artist"], t.get("artist", "")):
+                        _log(f"{vid}: found the song's own track {r['vid']} by searching")
+                        return r["vid"]
+        except Exception as e:
+            _log(f"{vid}: looking the song up failed: {e}")
+        _log(f"{vid}: no separate audio version found (YouTube Music says this is it)")
+        return vid
 
     def prefetch(self, track_id: str) -> None:
         """Look up the song after this one while this one plays, so Next and the end of a song are instant."""
