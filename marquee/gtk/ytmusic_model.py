@@ -209,6 +209,7 @@ class YtmModel:
             t0 = time.time()
             try:
                 vid2 = self.audio_id(t)
+                _log(f"{t.get('title', '')!r}: video {vid2}, kind {t.get('vtype') or 'unknown'}")
                 info = dlp.resolve_audio(vid2)
                 self._streams[vid] = (time.time(), info)
             except Exception as e:

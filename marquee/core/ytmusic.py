@@ -95,9 +95,10 @@ def norm_track(d: dict, cover: str = "", album: dict | str | None = None, number
 
 
 def drop_video_twins(tracks: list[dict]) -> list[dict]:
-    """A music video listed beside the audio version of the same song is dropped: the video has its story and intro before the song."""
-    audio = {(t["title"].lower(), t["artist"].lower()) for t in tracks if t.get("vtype") == AUDIO}
-    return [t for t in tracks if t.get("vtype") in ("", AUDIO) or (t["title"].lower(), t["artist"].lower()) not in audio]
+    """Only the audio versions of songs: a music video (or an upload) has its story and intro before the song starts.
+    If nothing but videos came back, they are kept rather than showing nothing."""
+    audio = [t for t in tracks if t.get("vtype") in ("", AUDIO)]
+    return audio or tracks
 
 
 def norm_album(d: dict) -> dict | None:

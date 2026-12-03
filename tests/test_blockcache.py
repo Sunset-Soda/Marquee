@@ -101,4 +101,6 @@ def test_music_video_twin_of_a_song_is_dropped():
     rows = [{"title": "Aces", "artist": "FOB", "vtype": "MUSIC_VIDEO_TYPE_OMV"}, {"title": "Aces", "artist": "FOB", "vtype": ym.AUDIO},
             {"title": "Live thing", "artist": "FOB", "vtype": "MUSIC_VIDEO_TYPE_UGC"}]
     out = ym.drop_video_twins(rows)
-    assert [r["vtype"] for r in out] == [ym.AUDIO, "MUSIC_VIDEO_TYPE_UGC"]
+    assert [r["vtype"] for r in out] == [ym.AUDIO]
+    only = [{"title": "x", "artist": "y", "vtype": "MUSIC_VIDEO_TYPE_OMV"}]
+    assert ym.drop_video_twins(only) == only
