@@ -177,7 +177,10 @@ class PlayerPage(Adw.NavigationPage):
         self.set_title(item.title)
         self.title.set_title(item.title)
         uri = getattr(item, "uri", "")
-        media = self.media = Gtk.MediaFile.new_for_file(Gio.File.new_for_uri(uri) if uri else Gio.File.new_for_path(item.path))
+        if getattr(item, "stream", None) is not None:
+            media = self.media = Gtk.MediaFile.new_for_input_stream(item.stream)
+        else:
+            media = self.media = Gtk.MediaFile.new_for_file(Gio.File.new_for_uri(uri) if uri else Gio.File.new_for_path(item.path))
         if self.hooks:
             self.hooks.register_player(getattr(item, "video_id", "") or item.id, self)
         media.connect("notify::prepared", self._prepared)

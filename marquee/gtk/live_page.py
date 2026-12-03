@@ -392,7 +392,7 @@ class LivePage(Adw.Bin):
             self.win.toast(str(e))
             return
         self.model.remember(cid)
-        media = self.media = Gtk.MediaFile.new_for_file(Gio.File.new_for_uri(item.uri))
+        media = self.media = Gtk.MediaFile.new_for_input_stream(item.stream)
         media.connect("notify::error", lambda m, _p: self.win.toast(f"Can’t play {item.title}: {m.get_error().message}") if m.get_error() else None)
         self.picture.set_paintable(media)
         self.cover.set_visible(False)

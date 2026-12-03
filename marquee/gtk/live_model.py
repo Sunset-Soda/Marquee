@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from gi.repository import GLib
 
 from ..core import iptv
+from .livestream import open_stream
 
 
 def _log(msg: str) -> None:
@@ -150,7 +151,7 @@ class LiveModel:
         now, _n = self.store.now_next(cid)
         uri = self.win.yt.proxy.passthrough(ch.url)
         return SimpleNamespace(id="live:" + cid, video_id="", title=ch.name, sub=now.title if now else (ch.group or "Live"),
-                               path="", uri=uri, pos=0.0, resumable=False, exists=True, live=True)
+                               path="", uri=uri, stream=open_stream(uri), pos=0.0, resumable=False, exists=True, live=True)
 
     def watch(self, cid: str) -> None:
         try:
