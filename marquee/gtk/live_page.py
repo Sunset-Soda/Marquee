@@ -29,6 +29,14 @@ def _css() -> None:
     Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
 
+def show_logo(image: Gtk.Image, path: str) -> None:
+    """A channel logo at a fixed size. (A Gtk.Picture would grow to the picture's own size, which for a logo can be huge.)"""
+    try:
+        image.set_from_paintable(Gdk.Texture.new_from_filename(path))
+    except GLib.Error:
+        image.clear()
+
+
 def clock(t: float) -> str:
     return time.strftime("%H:%M", time.localtime(t))
 
@@ -101,11 +109,11 @@ class LivePage(Adw.Bin):
 
     # ---- the pieces ------------------------------------------------------------------------------------------
     def _build_stage(self) -> Gtk.Widget:
-        stage = Gtk.Box(spacing=16)
+        stage = Gtk.Box(spacing=16, valign=Gtk.Align.START)
         info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True, valign=Gtk.Align.CENTER)
         head = Gtk.Box(spacing=10)
         self.s_num = Gtk.Label(css_classes=["title-3", "dim-label"])
-        self.s_logo = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True, width_request=56, height_request=40)
+        self.s_logo = Gtk.Image(pixel_size=40)
         self.s_name = Gtk.Label(xalign=0, ellipsize=3, hexpand=True, css_classes=["title-2"])
         self.s_fav = Gtk.ToggleButton(icon_name="starred-symbolic", tooltip_text="Favourite", valign=Gtk.Align.CENTER)
         self.s_fav.add_css_class("flat")
@@ -128,7 +136,7 @@ class LivePage(Adw.Bin):
             info.append(w)
         stage.append(info)
 
-        self.picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True, width_request=320, height_request=180)
+        self.picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True, width_request=256, height_request=144)
         self.picture.add_css_class("card")
         ov = Gtk.Overlay(child=self.picture, valign=Gtk.Align.CENTER)
         self.cover = Gtk.Image(icon_name="media-playback-start-symbolic", pixel_size=48, opacity=0.6)
@@ -183,7 +191,7 @@ class LivePage(Adw.Bin):
         row = Gtk.Box(spacing=2)
         card = Gtk.Box(spacing=8, width_request=CARD_W, margin_start=4)
         num = Gtk.Label(width_chars=4, xalign=1, css_classes=["dim-label", "numeric"])
-        logo = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True, width_request=36, height_request=28, valign=Gtk.Align.CENTER)
+        logo = Gtk.Image(pixel_size=26, valign=Gtk.Align.CENTER, width_request=40)
         name = Gtk.Label(xalign=0, ellipsize=3, hexpand=True, css_classes=["heading"])
         for w in (num, logo, name):
             card.append(w)
@@ -208,9 +216,9 @@ class LivePage(Adw.Bin):
         row.cid = r["cid"]
         row.num.set_text(str(r["num"] or ""))
         row.name.set_text(r["name"])
-        row.logo.set_paintable(None)
+        row.logo.clear()
         if r["logo"]:
-            thumbs.get(r["logo"], lambda path, row=row, cid=r["cid"]: row.logo.set_filename(path) if row.cid == cid else None)
+            thumbs.get(r["logo"], lambda path, row=row, cid=r["cid"]: show_logo(row.logo, path) if row.cid == cid else None)
         row.star.set_icon_name("starred-symbolic" if r["fav"] else "non-starred-symbolic")
         if r["cid"] == self.sel:
             row.card.add_css_class("live-sel")
@@ -354,9 +362,9 @@ class LivePage(Adw.Bin):
         self.s_num.set_text(str(r["num"] or ""))
         self.s_name.set_text(r["name"])
         self.s_fav.set_active(r["fav"])
-        self.s_logo.set_paintable(None)
+        self.s_logo.clear()
         if r["logo"]:
-            thumbs.get(r["logo"], lambda path: self.s_logo.set_filename(path) if self.sel == cid else None)
+            thumbs.get(r["logo"], lambda path: show_logo(self.s_logo, path) if self.sel == cid else None)
         cur, nxt = self.model.store.now_next(cid)
         p = prog or cur
         if p:

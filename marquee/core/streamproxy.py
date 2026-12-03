@@ -728,6 +728,8 @@ class _Handler(BaseHTTPRequestHandler):
         ent = self.server.entries.get(m.group(1)) if m else None   # type: ignore[attr-defined]
         if ent and (ent[0] in ("hls", "vod") or (ent[0] == "live" and "from=" in source)):
             first = ["-live_start_index", "0", "-analyzeduration", "1500000", "-probesize", "1500000"]                    # start at the first piece listed (a rewound spot), not three from the end
+        if not first and not m and not dash:                      # a channel's own address: don't spend long looking at it before passing it on
+            first = ["-analyzeduration", "2000000", "-probesize", "2000000", "-fflags", "+genpts+discardcorrupt"]
         if dash:                                                  # numbered pieces: the picture and the sound arrive separately
             q = dash.group(2) or ""
             quick = ["-analyzeduration", "1500000", "-probesize", "1500000", "-f", "mp4"]
