@@ -84,6 +84,7 @@ class PlayerPage(Adw.NavigationPage):
         self.connect("shown", lambda *_: self.grab_focus())
         self._timer = GLib.timeout_add(250, self._tick)
         self.load(item)
+        win.player = self
         self._wake()
 
     # ---- the control bar ----------------------------------------------------------------------------
@@ -179,6 +180,7 @@ class PlayerPage(Adw.NavigationPage):
         media.set_muted(self.mute.get_active())
         self.picture.set_paintable(media)
         media.set_playing(True)
+        self._tell_desktop()
         if media.is_prepared():
             self._prepared(media, None)
 
@@ -203,6 +205,7 @@ class PlayerPage(Adw.NavigationPage):
 
     def _playing_changed(self, media, _p) -> None:
         self.play_btn.set_icon_name("media-playback-pause-symbolic" if media.get_playing() else "media-playback-start-symbolic")
+        self._tell_desktop()
         if not media.get_playing():
             self._wake()                                # keep the controls up while paused
 
@@ -216,6 +219,17 @@ class PlayerPage(Adw.NavigationPage):
         m = self.media
         if m and m.is_prepared():
             m.seek(int(max(0.0, min(m.get_duration() / 1e6, m.get_timestamp() / 1e6 + seconds)) * 1_000_000))
+
+    def _tell_desktop(self, active: bool = True) -> None:
+        """What the media keys and the desktop's media widget show."""
+        art = ""
+        try:
+            cover = self.lib.cover_for(self.item) if not getattr(self.item, "video_id", "") else ""
+            art = Gio.File.new_for_path(cover).get_uri() if cover else ""
+        except Exception:
+            pass
+        self.win.mpris.update(self.item.title, getattr(self.item, "sub", "") or "", art,
+                              bool(self.media and self.media.get_playing()), active)
 
     def _record(self, item, pos: float, dur: float) -> None:
         if self.hooks:
@@ -321,6 +335,9 @@ class PlayerPage(Adw.NavigationPage):
         """The page was closed: remember where it was, then stop the sound."""
         self._save()
         self._closing = True
+        if self.win.player is self:
+            self.win.player = None
+            self.win.mpris.update("", "", "", False, False)
         if self.hooks:
             self.hooks.release_player(self)
         if self._hide_id:

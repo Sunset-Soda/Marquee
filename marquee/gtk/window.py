@@ -11,6 +11,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from ..core.library import KINDS, Library
 from .library_page import LibraryPage
+from .mpris import Mpris
 from .player_page import PlayerPage
 from .youtube_model import YoutubeModel
 from .youtube_page import YoutubePage
@@ -67,6 +68,8 @@ class MainWindow(Adw.ApplicationWindow):
         apply_scheme(lib)
         self.updates = Updates(self)
         self.yt = YoutubeModel(self)
+        self.player = None                                    # the player page that is on screen, which the media keys answer
+        self.mpris = Mpris(self.media_command)
         self.connect("close-request", lambda *_: (self.yt.quit(), False)[1])
         self._actions()
         self.sections: dict[str, Gtk.Widget] = {}
@@ -211,6 +214,27 @@ class MainWindow(Adw.ApplicationWindow):
             self.toast(f"“{item.title}” can’t be found. Is its drive connected?")
             return
         self.nav.push(PlayerPage(self, item, queue))
+
+    def media_command(self, cmd: str) -> bool:
+        p = self.player
+        if p is None:
+            return False
+        m = p.media
+        if cmd == "playpause":
+            p.toggle()
+        elif cmd == "play":
+            if m:
+                m.set_playing(True)
+        elif cmd == "pause":
+            if m:
+                m.set_playing(False)
+        elif cmd == "next":
+            p.step(1)
+        elif cmd == "previous":
+            p.step(-1)
+        elif cmd == "stop":
+            self.nav.pop()
+        return False
 
     def play_video(self, item) -> None:
         """A YouTube video that is ready to play."""
