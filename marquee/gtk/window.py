@@ -13,6 +13,8 @@ from ..core.library import KINDS, Library
 from .library_page import LibraryPage
 from .mpris import Mpris
 from .player_page import PlayerPage
+from .torrent_model import TorrentModel
+from .torrent_page import TorrentPage
 from .youtube_model import YoutubeModel
 from .youtube_page import YoutubePage
 from .preferences import apply_scheme, open_preferences
@@ -70,7 +72,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.yt = YoutubeModel(self)
         self.player = None                                    # the player page that is on screen, which the media keys answer
         self.mpris = Mpris(self.media_command)
-        self.connect("close-request", lambda *_: (self.yt.quit(), False)[1])
+        self.torrents = TorrentModel(self)
+        self.connect("close-request", lambda *_: (self.yt.quit(), self.torrents.quit(), False)[2])
         self._actions()
         self.sections: dict[str, Gtk.Widget] = {}
 
@@ -93,8 +96,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.stack.add_named(self.library_page, "library")
         self.youtube_page = YoutubePage(self)
         self.stack.add_named(self.youtube_page, "youtube")
+        self.stack.add_named(TorrentPage(self), "torrents")
         for sid, title, icon in ONLINE:
-            if sid != "youtube":
+            if sid not in ("youtube", "torrents"):
                 self.stack.add_named(self._soon(title, icon), sid)
 
         # Look for artwork that is missing, as the app opens (items already tried are skipped). Quietly: no toast.
@@ -239,6 +243,10 @@ class MainWindow(Adw.ApplicationWindow):
     def play_video(self, item) -> None:
         """A YouTube video that is ready to play."""
         self.nav.push(PlayerPage(self, item, [item.id], hooks=self.yt))
+
+    def play_torrent(self, item) -> None:
+        """A video of the open torrent that has enough of it to start."""
+        self.nav.push(PlayerPage(self, item, [item.id], hooks=self.torrents))
 
     def add_paths(self, paths: list[str]) -> None:
         """Add files or folders to the library without freezing the window while they are read, then look up artwork."""
