@@ -329,7 +329,7 @@ class YoutubeModel:
     def _address(self, info: dict) -> str:
         if info.get("file"):
             return self.proxy.add_file(info["file"], info.get("size", 0), info.get("proc"))
-        return self.proxy.add(info["url"], info.get("headers"))
+        return self.proxy.add(info["url"], info.get("headers"), buffered=True)
 
     def _ready(self, info: dict, then) -> None:
         vid = info["id"]

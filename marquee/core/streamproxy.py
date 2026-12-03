@@ -23,6 +23,104 @@ _PASS = ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "La
 CHUNK = 10 * 1024 * 1024       # YouTube's own players (and yt-dlp) fetch in pieces this size; whole-file requests get a 403
 
 
+BLOCK = 1024 * 1024            # the buffered mode reads from the source in pieces this size
+
+
+class BlockCache:
+    """A video address read in 1 MiB pieces that are kept: a player that asks for it in many small, jumping reads (GTK's GStreamer does)
+    would otherwise cost a whole new request to YouTube each time. The next pieces are fetched ahead while one is being served."""
+
+    KEEP = 48                                          # pieces held (about 48 MB)
+    AHEAD = 3
+
+    def __init__(self, url: str, headers: dict, opener=None):
+        from collections import OrderedDict
+        self.url, self.headers = url, dict(headers or {})
+        self.opener = opener or open_stream
+        self.total = 0
+        self.ctype = "video/mp4"
+        self.blocks: "OrderedDict[int, bytes]" = OrderedDict()
+        self.inflight: dict[int, threading.Event] = {}
+        self.lock = threading.Lock()
+        self.fails: dict[int, str] = {}
+
+    def _fetch(self, n: int) -> bytes:
+        a = n * BLOCK
+        out = b""
+        want = BLOCK
+        while len(out) < want:
+            lo = a + len(out)
+            hi = a + want - 1
+            h = dict(self.headers)
+            h["Range"] = f"bytes={lo}-{hi}"
+            r = self.opener(self.url, h, 600)
+            with r:
+                cr = r.headers.get("Content-Range", "")
+                if "/" in cr and cr.rsplit("/", 1)[1].isdigit():
+                    self.total = int(cr.rsplit("/", 1)[1])
+                    want = min(BLOCK, self.total - a)
+                    self.ctype = r.headers.get("Content-Type", self.ctype)
+                else:
+                    raise OSError("the source did not answer the range")
+                got = b""
+                while True:
+                    c = r.read(64 * 1024)
+                    if not c:
+                        break
+                    got += c
+                    if len(out) + len(got) >= want:
+                        break
+            if not got:
+                raise OSError(f"the source ended at byte {lo}")
+            out += got[: want - len(out)]
+        return out
+
+    def get(self, n: int) -> bytes:
+        for _ in range(3):
+            with self.lock:
+                if n in self.blocks:
+                    self.blocks.move_to_end(n)
+                    return self.blocks[n]
+                ev = self.inflight.get(n)
+                mine = ev is None
+                if mine:
+                    ev = self.inflight[n] = threading.Event()
+            if mine:
+                try:
+                    data = self._fetch(n)
+                    with self.lock:
+                        self.blocks[n] = data
+                        while len(self.blocks) > self.KEEP:
+                            self.blocks.popitem(last=False)
+                    return data
+                finally:
+                    with self.lock:
+                        self.inflight.pop(n, None)
+                    ev.set()
+            ev.wait(120)
+        raise OSError("could not fetch that part")
+
+    def size(self) -> int:
+        if not self.total:
+            self.get(0)
+        return self.total
+
+    def ahead(self, n: int) -> None:
+        """Start fetching the pieces after n, quietly."""
+        last = (self.total - 1) // BLOCK if self.total else n
+        for k in range(n + 1, min(last, n + self.AHEAD) + 1):
+            with self.lock:
+                if k in self.blocks or k in self.inflight:
+                    continue
+            threading.Thread(target=lambda k=k: self._quiet(k), daemon=True).start()
+
+    def _quiet(self, k: int) -> None:
+        try:
+            self.get(k)
+        except Exception:
+            pass
+
+
 class Dvr:
     """A live stream that is kept on disk while it plays, so it can be paused, rewound and brought back to the live edge.
 
@@ -814,6 +912,9 @@ class _Handler(BaseHTTPRequestHandler):
             entry = self.server.entries.get(self.path.split("?")[0].strip("/").split("/")[0], entry)   # type: ignore[attr-defined]
             self._serve_live(head, self.path.split("?")[0].strip("/").split("/")[0], entry[1], entry[2])
             return
+        if entry[0] == "cache":
+            self._serve_cache(head, entry[1])
+            return
         _, url, headers = entry
         chunk = getattr(self.server, "chunk", CHUNK)
         m = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
@@ -887,6 +988,50 @@ class _Handler(BaseHTTPRequestHandler):
         if pos <= end:
             print(f"[youtube] stream server: reply stopped at byte {pos} of {end}", file=sys.stderr, flush=True)
 
+    def _serve_cache(self, head: bool, cache: "BlockCache"):
+        """A video read through a BlockCache: any range the player asks for is cut from the kept pieces."""
+        m = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
+        asked = bool(m)
+        try:
+            total = cache.size()
+        except OSError as e:
+            print(f"[youtube] stream server: could not reach the video: {e}", file=sys.stderr, flush=True)
+            self.send_error(502)
+            return
+        start = int(m.group(1)) if m and m.group(1) else 0
+        end = min(int(m.group(2)) if m and m.group(2) else total - 1, total - 1)
+        if start > end:
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{total}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_response(206 if asked else 200)
+        self.send_header("Content-Type", cache.ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        if asked:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+        self.send_header("Content-Length", str(end - start + 1))
+        self.end_headers()
+        if head:
+            return
+        pos = start
+        try:
+            while pos <= end:
+                n = pos // BLOCK
+                data = cache.get(n)
+                cache.ahead(n)
+                lo = pos - n * BLOCK
+                part = data[lo: lo + (end - pos + 1)]
+                if not part:
+                    break
+                self.wfile.write(part)
+                pos += len(part)
+        except (OSError, ValueError):                            # the player closed the connection (a seek, or stop)
+            pass
+        except Exception as e:
+            print(f"[youtube] stream server: upstream failed at byte {pos}: {e!r}", file=sys.stderr, flush=True)
+
     def do_GET(self):
         self._serve(False)
 
@@ -930,12 +1075,12 @@ class StreamProxy:
                 if e[0] == "rec":
                     e[1].stop()
 
-    def add(self, url: str, headers: dict | None = None) -> str:
-        """The local address that plays `url`."""
+    def add(self, url: str, headers: dict | None = None, buffered: bool = False) -> str:
+        """The local address that plays `url`. `buffered` keeps what it reads in pieces and reads ahead: for a player that asks in many small reads."""
         s = self._start()
         self._n += 1
         token = f"s{self._n}"
-        s.entries[token] = ("url", url, dict(headers or {}))     # type: ignore[attr-defined]
+        s.entries[token] = ("cache", BlockCache(url, dict(headers or {}))) if buffered else ("url", url, dict(headers or {}))     # type: ignore[attr-defined]
         return f"http://127.0.0.1:{s.server_address[1]}/{token}"
 
     def add_live(self, url: str, headers: dict | None = None, refresh=None, every: float = 10.0) -> str:
