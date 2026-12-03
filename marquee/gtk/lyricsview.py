@@ -43,13 +43,19 @@ class LyricLine(Gtk.Label):
         self._attrs(0)
 
     def _attrs(self, n: int) -> None:
+        """Size, weight and colour all as text attributes (CSS colour can win over them): the whole line in its shade, and the part
+        already sung, the first n characters, in full white."""
+        shade = 0.9 if not self.synced else (0.6 if self.state == 1 else 0.35)
         attrs = Pango.AttrList()
         attrs.insert(Pango.attr_size_new_absolute(self.px * Pango.SCALE))
         attrs.insert(Pango.attr_weight_new(Pango.Weight.BOLD))
+        attrs.insert(Pango.attr_foreground_new(65535, 65535, 65535))
+        attrs.insert(Pango.attr_foreground_alpha_new(int(shade * 65535)))
         if n > 0:
-            at = Pango.attr_foreground_new(65535, 65535, 65535)
-            at.start_index, at.end_index = 0, len(self.text[:n].encode())
-            attrs.insert(at)
+            end = len(self.text[:n].encode())
+            for at in (Pango.attr_foreground_new(65535, 65535, 65535), Pango.attr_foreground_alpha_new(65535)):
+                at.start_index, at.end_index = 0, end
+                attrs.insert(at)
         self.set_attributes(attrs)
 
     def set_px(self, px: int) -> None:
