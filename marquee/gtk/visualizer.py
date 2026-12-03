@@ -6,7 +6,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Graphene", "1.0")
 gi.require_version("Gsk", "4.0")
-from gi.repository import Gdk, Graphene, Gsk, Gtk
+from gi.repository import Gdk, GLib, Graphene, Gsk, Gtk
 
 STYLES = (("bars", "Bars"), ("mirror", "Mirror"), ("wave", "Wave"), ("dots", "Dots"), ("off", "Off"))
 
@@ -25,6 +25,21 @@ class Visualizer(Gtk.Widget):
 
     def set_color(self, hexcolor: str) -> None:
         self.color.parse(hexcolor)
+        self._dot = None                      # redrawn in the new colour when next needed
+
+    _dot = None
+
+    def _dot_texture(self) -> Gdk.Texture:
+        """A soft-edged round dot in the bar colour, drawn once: a texture is far cheaper to draw hundreds of times than a clipped circle."""
+        if self._dot is None:
+            n, buf = 32, bytearray()
+            for y in range(n):
+                for x in range(n):
+                    d = ((x + 0.5 - n / 2) ** 2 + (y + 0.5 - n / 2) ** 2) ** 0.5
+                    a = max(0.0, min(1.0, n / 2 - d))             # one pixel of edge
+                    buf += bytes((int(self.color.red * 255 * a), int(self.color.green * 255 * a), int(self.color.blue * 255 * a), int(255 * a)))
+            self._dot = Gdk.MemoryTexture.new(n, n, Gdk.MemoryFormat.R8G8B8A8_PREMULTIPLIED, GLib.Bytes.new(bytes(buf)), n * 4)
+        return self._dot
 
     def update(self, bands: list[float], style: str) -> None:
         self.bands, self.style = bands, style
@@ -73,10 +88,17 @@ class Visualizer(Gtk.Widget):
             rows = 9
             cw, ch = w / cols, h / rows
             r = min(cw, ch) * 0.32
+            tex = self._dot_texture()
+            lit, unlit = [], []
             for c in range(cols):
-                lit = max(1, min(rows, round(self._at(c, cols) * rows)))
+                on = max(1, min(rows, round(self._at(c, cols) * rows)))
                 for q in range(rows):
-                    self._fill(snap, c * cw + cw / 2 - r, h - (q * ch + ch / 2) - r, 2 * r, 2 * r, r, alpha * (1.0 if q < lit else 0.2))
+                    (lit if q < on else unlit).append(self._rect(c * cw + cw / 2 - r, h - (q * ch + ch / 2) - r, 2 * r, 2 * r))
+            for rects, a in ((unlit, alpha * 0.2), (lit, alpha)):      # two passes, so each is one opacity layer
+                snap.push_opacity(a)
+                for rc in rects:
+                    snap.append_texture(tex, rc)
+                snap.pop()
 
     def do_snapshot(self, snap: Gtk.Snapshot) -> None:
         w, H = float(self.get_width()), float(self.get_height())

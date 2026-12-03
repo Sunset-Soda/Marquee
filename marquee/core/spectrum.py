@@ -8,6 +8,7 @@ bars line up with what you hear whatever audio backend plays the sound. Without 
 from __future__ import annotations
 
 import math
+import os
 import shutil
 import subprocess
 import threading
@@ -149,6 +150,10 @@ class Analyzer:
         return self.pcm is not None
 
     def _run(self) -> None:
+        try:
+            os.nice(10)                    # the picture is not worth slowing the sound for: ffmpeg inherits this
+        except (OSError, AttributeError):
+            pass
         pcm = decode(self.path)
         if pcm is None or self._stop.is_set():
             self.failed = True

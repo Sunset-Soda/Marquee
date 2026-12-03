@@ -176,6 +176,14 @@ class MusicEngine:
             pass
         return [0.0] * spectrum.BANDS
 
+    def _start_analyzer(self, track_id: str, addr: str) -> bool:
+        if self.current == track_id and self._analyzer is None:
+            try:
+                self._analyzer = spectrum.Analyzer(addr).start()           # the levels are read from the stream itself
+            except Exception:
+                self._analyzer = None
+        return False
+
     def _stop_analyzer(self) -> None:
         if self._analyzer:
             self._analyzer.stop()
@@ -204,10 +212,7 @@ class MusicEngine:
         addr = ytm.address(info)
         media = self.media = Gtk.MediaFile.new_for_file(Gio.File.new_for_uri(addr))
         if spectrum.available():
-            try:
-                self._analyzer = spectrum.Analyzer(addr).start()           # the levels are read from the stream itself
-            except Exception:
-                self._analyzer = None
+            GLib.timeout_add(4000, self._start_analyzer, track_id, addr)   # a few seconds in, so the start of the song isn't competing for the line
         media.set_volume(self.volume)
         media.connect("notify::ended", lambda m, _p: m.get_ended() and self.next(True))
         media.connect("notify::error", lambda m, _p: m.get_error() and self._failed(track_id, m.get_error().message))

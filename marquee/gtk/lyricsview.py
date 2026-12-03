@@ -18,69 +18,84 @@ def _css() -> None:
         return
     _css_done = True
     prov = Gtk.CssProvider()
-    prov.load_from_string("label.np-status { color: rgba(255,255,255,0.7); font-size: 16px; }")
+    prov.load_from_string("""
+        label.np-status { color: rgba(255,255,255,0.7); font-size: 16px; }
+        label.lyr-plain { color: rgba(255,255,255,0.9); }
+        label.lyr-dim { color: rgba(255,255,255,0.35); }
+        label.lyr-sung { color: rgba(255,255,255,0.6); }
+        label.lyr-bright { color: white; }
+    """)
     Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
 
-def _rgba(r: float, g: float, b: float, a: float) -> Gdk.RGBA:
-    c = Gdk.RGBA()
-    c.red, c.green, c.blue, c.alpha = r, g, b, a
-    return c
+class Clip(Gtk.Widget):
+    """Shows only the left part of its one child, so a bright copy of a line can be revealed as the line is sung."""
+    __gtype_name__ = "MarqueeLyricClip"
+
+    def __init__(self, child: Gtk.Widget):
+        super().__init__()
+        self.set_layout_manager(Gtk.BinLayout())
+        child.set_parent(self)
+        self.child = child
+        self.reveal = 0                       # pixels from the left that are shown
+        self.set_can_target(False)
+
+    def do_snapshot(self, snap: Gtk.Snapshot) -> None:
+        if self.reveal > 0:
+            snap.push_clip(Graphene.Rect().init(0, 0, self.reveal, self.get_height()))
+            self.snapshot_child(self.child, snap)
+            snap.pop()
+
+    def do_dispose(self) -> None:
+        self.child.unparent()
 
 
-DIM, SUNG, NOW, PLAIN, BRIGHT = _rgba(1, 1, 1, 0.35), _rgba(1, 1, 1, 0.6), _rgba(1, 1, 1, 0.35), _rgba(1, 1, 1, 0.9), _rgba(1, 1, 1, 1.0)
-
-
-class LyricLine(Gtk.Widget):
-    """One line of lyrics, drawn here so the sung part can be filled with white pixel by pixel as the words go by."""
-    __gtype_name__ = "MarqueeLyricLine"
+class LyricLine(Gtk.Overlay):
+    """One line of lyrics: the dim text, and over it a white copy revealed from the left as the line is sung."""
 
     def __init__(self, text: str, px: int, synced: bool):
         super().__init__()
-        self.text, self.px, self.synced = text or "♪", px, synced
+        self.synced = synced
+        self.text = text or "♪"
         self.state = 0                      # 0 not yet, 1 sung, 2 being sung
-        self.progress = 0.0                 # how much of the line being sung has been sung
-        self.set_hexpand(True)
-        self._layout = self.create_pango_layout(self.text)
-        self._font()
+        self.progress = 0.0
+        self.base = self._label()
+        self.base.add_css_class("lyr-" + ("plain" if not synced else "dim"))
+        self.set_child(self.base)
+        self.bright = None
+        if synced:
+            self.bright = self._label()
+            self.bright.add_css_class("lyr-bright")
+            self.clip = Clip(self.bright)
+            self.add_overlay(self.clip)
+        self.set_px(px)
 
-    def _font(self) -> None:
-        fd = self.get_pango_context().get_font_description().copy()
-        fd.set_absolute_size(self.px * Pango.SCALE)
-        fd.set_weight(Pango.Weight.BOLD)
-        self._layout.set_font_description(fd)
-        self.queue_resize()
+    def _label(self) -> Gtk.Label:
+        lab = Gtk.Label(label=self.text, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, hexpand=True)
+        lab.add_css_class("lyr")
+        return lab
 
     def set_px(self, px: int) -> None:
-        if px != self.px:
-            self.px = px
-            self._font()
+        attrs = Pango.AttrList()
+        attrs.insert(Pango.attr_size_new_absolute(px * Pango.SCALE))
+        attrs.insert(Pango.attr_weight_new(Pango.Weight.BOLD))
+        for lab in (self.base, self.bright):
+            if lab:
+                lab.set_attributes(attrs)
 
     def set_state(self, state: int, progress: float = 0.0) -> None:
-        if state != self.state or abs(progress - self.progress) > 0.002:
-            self.state, self.progress = state, progress
-            self.queue_draw()
-
-    def do_measure(self, orientation, for_size):
-        if orientation == Gtk.Orientation.HORIZONTAL:
-            self._layout.set_width(-1)
-            w = self._layout.get_pixel_size()[0]
-            return 40, min(w, 800), -1, -1
-        self._layout.set_width(int(for_size * Pango.SCALE) if for_size > 0 else -1)
-        self._layout.set_wrap(Pango.WrapMode.WORD_CHAR)
-        h = self._layout.get_pixel_size()[1]
-        return h, h, -1, -1
-
-    def do_snapshot(self, snap: Gtk.Snapshot) -> None:
-        w, h = self.get_width(), self.get_height()
-        self._layout.set_width(w * Pango.SCALE)
-        self._layout.set_wrap(Pango.WrapMode.WORD_CHAR)
-        base = PLAIN if not self.synced else (SUNG if self.state == 1 else NOW if self.state == 2 else DIM)
-        snap.append_layout(self._layout, base)
-        if self.synced and self.state == 2 and self.progress > 0:      # the bright copy, revealed as the line is sung
-            snap.push_clip(Graphene.Rect().init(0, 0, max(1.0, self._layout.get_pixel_size()[0] * self.progress), h))
-            snap.append_layout(self._layout, BRIGHT)
-            snap.pop()
+        if state != self.state:
+            self.state = state
+            for c in ("lyr-dim", "lyr-sung"):
+                self.base.remove_css_class(c)
+            self.base.add_css_class("lyr-sung" if state == 1 else "lyr-dim")
+            if state != 2:
+                self.clip.reveal = 0
+        if self.bright and state == 2:
+            self.progress = progress
+            width = self.base.get_layout().get_pixel_size()[0]          # the widest line, as in the Qt version
+            self.clip.reveal = int(width * progress)
+            self.clip.queue_draw()
 
 
 class LyricsView(Gtk.Overlay):
@@ -176,7 +191,8 @@ class LyricsView(Gtk.Overlay):
         if cur != self.current:
             self.current = cur
             for i, ln in enumerate(self.lines):
-                ln.set_state(1 if i < cur else 2 if i == cur else 0)
+                if ln.bright:
+                    ln.set_state(1 if i < cur else 2 if i == cur else 0, 0.0)
             self._centre()
         if 0 <= cur < len(self.lines):
             # how far through the line: as long as the words would take to sing, at most the gap to the next line
@@ -184,7 +200,8 @@ class LyricsView(Gtk.Overlay):
             b = self.rows[cur + 1]["t"] if cur + 1 < len(self.rows) else a + 6
             text = self.rows[cur]["text"] or "♪"
             dur = min(max(0.3, b - a), max(1.2, len(text) * 0.075))
-            self.lines[cur].set_state(2, max(0.0, min(1.0, (pos - a) / dur)))
+            if self.lines[cur].bright:
+                self.lines[cur].set_state(2, max(0.0, min(1.0, (pos - a) / dur)))
 
     def _centre(self, jump: bool = False) -> None:
         if self.held or not 0 <= self.current < len(self.lines):
