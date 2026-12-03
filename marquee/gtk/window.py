@@ -101,7 +101,7 @@ class MainWindow(Adw.ApplicationWindow):
         frame.set_content(self.split)
         frame.add_bottom_bar(MiniPlayer(self))               # shows while music plays
         root.set_child(frame)
-        self.nav.connect("pushed", lambda *_: self.music.pause())      # a video's sound takes over from the music
+        self.nav.connect("pushed", lambda nav: isinstance(nav.get_visible_page(), PlayerPage) and self.music.pause())   # a video's sound takes over from the music
         self.nav.add(root)
         self.set_content(self.toasts)
 
@@ -264,6 +264,11 @@ class MainWindow(Adw.ApplicationWindow):
         elif cmd == "stop":
             self.nav.pop()
         return False
+
+    def open_now_playing(self) -> None:
+        from .nowplaying import NowPlayingPage
+        if self.music.active and not isinstance(self.nav.get_visible_page(), (NowPlayingPage, PlayerPage)):
+            self.nav.push(NowPlayingPage(self))
 
     def play_video(self, item) -> None:
         """A YouTube video that is ready to play."""

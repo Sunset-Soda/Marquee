@@ -6,6 +6,9 @@ import sys
 
 from gi.repository import Gio, GLib, Gtk
 
+import threading
+
+from ..core import lyrics as ly
 from ..core.playqueue import PlayQueue
 
 
@@ -23,6 +26,13 @@ class MusicEngine:
         self.error = ""
         self.volume = 1.0
         self.listeners: list = []
+        self.lyric_rows: list[dict] = []     # the lyrics of the song that plays: [{t, text}]
+        self.lyric_synced = False
+        self.lyric_status = ""
+        self.lyric_offset = 0.0              # seconds; positive shows the lyrics earlier
+        self._lyric_dur = 0.0
+        self._refined_for = ""
+        self.lyrics_listeners: list = []
         GLib.timeout_add(500, self._tick)
 
     # ---- what the bar shows ---------------------------------------------------------------------------
@@ -44,6 +54,94 @@ class MusicEngine:
     def duration(self) -> float:
         d = self.media.get_duration() / 1e6 if self.media and self.media.is_prepared() else 0.0
         return d or float(self.info.get("dur") or 0)
+
+    # ---- lyrics (the same lookup and the same hand-set offsets as the Qt version) ------------------------
+    @property
+    def lyrics_on(self) -> bool:
+        return bool(self.win.lib.prefs.get("lyrics_default", False)) if self._lyrics_on is None else self._lyrics_on
+
+    _lyrics_on: bool | None = None
+
+    def set_lyrics_on(self, on: bool) -> None:
+        self._lyrics_on = on
+        if on and not self.lyric_rows and self.current:
+            self.ask_lyrics()
+        self._lyrics_changed()
+
+    def _lyrics_changed(self) -> None:
+        for fn in list(self.lyrics_listeners):
+            fn()
+
+    def _reset_lyrics(self) -> None:
+        self.lyric_rows, self.lyric_synced, self.lyric_status, self._lyric_dur = [], False, "", 0.0
+        self.lyric_offset = float((self.win.lib.prefs.get("lyric_offsets") or {}).get(self.current, 0.0))
+        if self.lyrics_on and self.current:
+            self.ask_lyrics()
+        self._lyrics_changed()
+
+    def ask_lyrics(self) -> None:
+        tid, i = self.current, self.info
+        if not tid:
+            return
+        self.lyric_status = "Looking for lyrics…"
+        api = self.win.ytm.api
+        own = (lambda: api.lyrics(i["vid"])) if i.get("vid") else None
+
+        def work():
+            got = ly.lookup_track(i.get("artist", ""), i.get("title", ""), i.get("album", ""), float(i.get("dur") or 0), first=own)
+            GLib.idle_add(self._lyrics_done, tid, got)
+        threading.Thread(target=work, daemon=True).start()
+        self._lyrics_changed()
+
+    def _lyrics_done(self, tid: str, got) -> bool:
+        if tid != self.current:
+            return False
+        self._lyric_dur = got.duration if got else 0.0
+        self.lyric_rows = got.as_rows() if got else []
+        self.lyric_synced = bool(got and got.synced)
+        self.lyric_status = "" if self.lyric_rows else "No lyrics found for this song."
+        print(f"marquee: music: lyrics for {tid}: " + (f"{len(got.lines)} lines, {'timed' if got.synced else 'plain'}, from {got.source}" if got else "none"),
+              file=sys.stderr, flush=True)
+        self.auto_offset()
+        self._lyrics_changed()
+        return False
+
+    def auto_offset(self) -> None:
+        """Timings made for a recording of a different length: look for a version that fits, else start from the difference
+        (unless you have set an offset by hand for this song)."""
+        audio = self.duration()
+        tid = self.current
+        offsets = self.win.lib.prefs.get("lyric_offsets") or {}
+        if not self.lyric_synced or audio <= 0 or tid in offsets:
+            return
+        d = self._lyric_dur - audio
+        o = round(d, 1) if 2.0 <= abs(d) <= 30.0 else 0.0
+        if o and self._refined_for != tid:
+            self._refined_for = tid
+            i = self.info
+
+            def work():
+                got = ly.refine(i.get("artist", ""), i.get("title", ""), i.get("album", ""), audio)
+                if got:
+                    GLib.idle_add(self._lyrics_done, tid, got)
+            threading.Thread(target=work, daemon=True).start()
+        if o != self.lyric_offset:
+            self.lyric_offset = o
+            self._lyrics_changed()
+
+    def nudge_lyrics(self, d: float) -> None:
+        self.set_offset(round(self.lyric_offset + d, 1))
+
+    def set_offset(self, seconds: float) -> None:
+        self.lyric_offset = seconds
+        offsets = dict(self.win.lib.prefs.get("lyric_offsets") or {})
+        if abs(seconds) < 0.05:
+            offsets.pop(self.current, None)
+        else:
+            offsets[self.current] = round(seconds, 2)
+        self.win.lib.prefs["lyric_offsets"] = offsets
+        self.win.lib.save()
+        self._lyrics_changed()
 
     def changed(self) -> None:
         for fn in list(self.listeners):
@@ -78,6 +176,7 @@ class MusicEngine:
         self._drop_media()
         self.current, self.loading, self.error = track_id, True, ""
         self.pq.play(track_id)
+        self._reset_lyrics()
         self.changed()
         ytm = self.win.ytm
         ytm.resolve(track_id, lambda info: self._ready(track_id, info), lambda msg: self._failed(track_id, msg))
@@ -91,7 +190,7 @@ class MusicEngine:
         media.connect("notify::ended", lambda m, _p: m.get_ended() and self.next(True))
         media.connect("notify::error", lambda m, _p: m.get_error() and self._failed(track_id, m.get_error().message))
         media.connect("notify::playing", lambda *_: self.changed())
-        media.connect("notify::prepared", lambda *_: self.changed())
+        media.connect("notify::prepared", lambda *_: (self.auto_offset(), self.changed()))
         media.set_playing(True)
         self.loading = False
         t = ytm.known.get(track_id)
@@ -138,6 +237,7 @@ class MusicEngine:
     def stop(self) -> None:
         self._drop_media()
         self.current, self.loading, self.error = "", False, ""
+        self._reset_lyrics()
         self.changed()
 
     def pause(self) -> None:

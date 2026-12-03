@@ -31,6 +31,12 @@ class MiniPlayer(Gtk.Revealer):
         text.append(self.title)
         text.append(self.sub)
         bar.append(text)
+        click = Gtk.GestureClick()                                 # the cover and title open Now Playing
+        click.connect("released", lambda *_: self.win.open_now_playing())
+        self.art.add_controller(click)
+        click2 = Gtk.GestureClick()
+        click2.connect("released", lambda *_: self.win.open_now_playing())
+        text.add_controller(click2)
 
         def button(icon: str, tip: str, cb, circular: bool = False) -> Gtk.Button:
             b = Gtk.Button(icon_name=icon, tooltip_text=tip, valign=Gtk.Align.CENTER)

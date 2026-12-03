@@ -89,6 +89,7 @@ class YtMusicPage(Adw.Bin):
         self._sig = None
         self.rows: dict[str, list[Gtk.ListBoxRow]] = {}       # track id -> its rows on screen, to mark the one that plays
         self._marked = ""
+        self.list_mode = bool(win.lib.prefs.get("ytm_list_mode", False))      # albums, artists and playlists as rows instead of tiles
         self.model.listeners.append(self._changed)
         self.music.listeners.append(self._music_changed)
 
@@ -103,6 +104,9 @@ class YtMusicPage(Adw.Bin):
         header.set_title_widget(clamp)
         self.spinner = Gtk.Spinner()
         header.pack_end(self.spinner)
+        self.list_btn = Gtk.ToggleButton(icon_name="view-list-symbolic", tooltip_text="List view", active=self.list_mode)
+        self.list_btn.connect("toggled", self._list_toggled)
+        header.pack_end(self.list_btn)
         menu = Gio.Menu()
         menu.append("Clear Recently Played", "ym.clear")
         header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="More"))
@@ -129,6 +133,13 @@ class YtMusicPage(Adw.Bin):
         self._changed()
 
     # ---- state -----------------------------------------------------------------------------------------
+    def _list_toggled(self, btn) -> None:
+        self.list_mode = btn.get_active()
+        self.win.lib.prefs["ytm_list_mode"] = self.list_mode
+        self.win.lib.save()
+        self._sig = None
+        self._changed()
+
     def _search(self, *_) -> None:
         self.model.search(self.search.get_text())
 
@@ -136,7 +147,7 @@ class YtMusicPage(Adw.Bin):
         m = self.model
         v = m.view
         return (m.query, m.kind, tuple(sorted(m.loaded)), id(v) if v else 0, v.get("loading"), v.get("error"), len(m.stack),
-                tuple(t["id"] for t in m.recent[:3]), len(m.recent), tuple(len(m.res[k]) for k in KINDS), m.busy_search)
+                tuple(t["id"] for t in m.recent[:3]), len(m.recent), tuple(len(m.res[k]) for k in KINDS), m.busy_search, self.list_mode)
 
     def _changed(self) -> None:
         if not self.get_mapped():
@@ -241,7 +252,35 @@ class YtMusicPage(Adw.Bin):
         lst.connect("row-activated", lambda _l, r: self.music.start(tracks, r.index))
         return lst
 
-    def _tiles(self, items: list[dict], kind: str) -> Gtk.FlowBox:
+    def _sub(self, it: dict, kind: str) -> str:
+        if kind == "albums":
+            return " · ".join(x for x in (it.get("artist", ""), it.get("year", "")) if x)
+        if kind == "albums_a":
+            return " · ".join(x for x in (it.get("kind", ""), it.get("year", "")) if x)
+        if kind == "playlists":
+            return " · ".join(x for x in (it.get("author", ""), f"{it['count']} songs" if it.get("count") else "") if x)
+        return "Artist" if kind == "artists" else ""
+
+    def _tile_rows(self, items: list[dict], kind: str) -> Gtk.ListBox:
+        lst = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, activate_on_single_click=True)
+        for it in items:
+            row = Gtk.ListBoxRow(activatable=True)
+            row.add_css_class("ym-row")
+            line = Gtk.Box(spacing=12, margin_top=6, margin_bottom=6, margin_start=10, margin_end=14)
+            line.append(cover(56, it.get("cover", ""), round_=(kind == "artists")))
+            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
+            text.append(label(it.get("title") or it.get("name") or "", "ym-title"))
+            text.append(label(self._sub(it, kind), "dim-label", "caption"))
+            line.append(text)
+            row.set_child(line)
+            row.item = it
+            lst.append(row)
+        lst.connect("row-activated", lambda _l, r: self._open(kind, r.item))
+        return lst
+
+    def _tiles(self, items: list[dict], kind: str):
+        if self.list_mode:
+            return self._tile_rows(items, kind)
         flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, min_children_per_line=1, max_children_per_line=8,
                            column_spacing=12, row_spacing=16, valign=Gtk.Align.START, halign=Gtk.Align.START)
         for it in items:
