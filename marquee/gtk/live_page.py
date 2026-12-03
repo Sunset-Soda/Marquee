@@ -63,6 +63,7 @@ class LivePage(Adw.Bin):
         self._pending = False
         self._started = False
         self.media = None
+        self.cid = ""
         self.gstart = 0.0
         self.pos: dict[str, int] = {}                   # channel id -> its place in the list
         self.model.listeners.append(self._changed)
@@ -392,8 +393,24 @@ class LivePage(Adw.Bin):
             self.win.toast(str(e))
             return
         self.model.remember(cid)
+        self.cid = cid
         media = self.media = Gtk.MediaFile.new_for_input_stream(item.stream)
         media.connect("notify::error", lambda m, _p: self.win.toast(f"Can’t play {item.title}: {m.get_error().message}") if m.get_error() else None)
+        self.picture.set_paintable(media)
+        self.cover.set_visible(False)
+        media.set_playing(True)
+
+    def hand_over(self, cid: str):
+        """The preview's picture, if it is this channel, for the full-size player to carry on with (no pause, no new connection)."""
+        if self.media is None or self.cid != cid:
+            return None
+        media, self.media = self.media, None
+        self.picture.set_paintable(None)
+        return media
+
+    def take_back(self, cid: str, media) -> None:
+        self.stop_preview()
+        self.cid, self.media = cid, media
         self.picture.set_paintable(media)
         self.cover.set_visible(False)
         media.set_playing(True)

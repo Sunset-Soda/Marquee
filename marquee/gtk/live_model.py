@@ -145,17 +145,21 @@ class LiveModel:
         return bool(self.win.lib.prefs.get("live_autoplay", True))
 
     # ---- playing ----------------------------------------------------------------------------------------------
-    def make_item(self, cid: str):
+    def make_item(self, cid: str, media=None):
         """What the player needs for a channel; raises RuntimeError with a plain message when it can't be played."""
         ch = self.store.by_id[cid]
         now, _n = self.store.now_next(cid)
+        title, sub = ch.name, now.title if now else (ch.group or "Live")
+        if media is not None:                       # the preview's own picture, handed over so the channel doesn't pause
+            return SimpleNamespace(id="live:" + cid, video_id="", title=title, sub=sub, path="", uri="", stream=None, media=media,
+                                   carry=True, pos=0.0, resumable=False, exists=True, live=True)
         uri = self.win.yt.proxy.passthrough(ch.url)
-        return SimpleNamespace(id="live:" + cid, video_id="", title=ch.name, sub=now.title if now else (ch.group or "Live"),
-                               path="", uri=uri, stream=open_stream(uri), pos=0.0, resumable=False, exists=True, live=True)
+        return SimpleNamespace(id="live:" + cid, video_id="", title=title, sub=sub, path="", uri=uri, stream=open_stream(uri),
+                               media=None, carry=False, pos=0.0, resumable=False, exists=True, live=True)
 
     def watch(self, cid: str) -> None:
         try:
-            item = self.make_item(cid)
+            item = self.make_item(cid, self.win.live_page.hand_over(cid))
         except RuntimeError as e:
             self.win.toast(str(e))
             return
@@ -169,14 +173,18 @@ class LiveModel:
     def release_player(self, page) -> None:
         if self._player is page:
             self._player = None
-        cid = getattr(page.item, "id", "")
-        if cid.startswith("live:"):
-            GLib.idle_add(self._back_to_preview, cid[5:])          # out of full screen: the picture carries on in the preview
+        item = page.item
+        if getattr(item, "carry", False) and page.media is not None:
+            GLib.idle_add(self._back_to_preview, item.id[5:], page.media)   # out of full screen: the same picture carries on in the preview
+            page.media = None                                               # (so the player page doesn't stop it)
 
-    def _back_to_preview(self, cid: str) -> bool:
+    def _back_to_preview(self, cid: str, media) -> bool:
         page = self.win.live_page
         if page.get_mapped() and page.media is None and self.win.player is None:
-            page.start_preview(cid)
+            page.take_back(cid, media)
+        else:
+            media.set_playing(False)
+            media.clear()
         return False
 
     def save_position(self, item, pos: float, dur: float) -> None:
