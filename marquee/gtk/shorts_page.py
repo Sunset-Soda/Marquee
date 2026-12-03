@@ -236,7 +236,7 @@ class ShortsPage(Adw.Bin):
             return
         self.media = media
         media.set_muted(self.muted)
-        media.set_loop(not self.auto_next)             # a Short loops until you move on (unless auto-scroll is on)
+        media.set_loop(False)                          # looping is done by hand in _ended (more reliable than the player's own)
         media.connect("notify::ended", self._ended)
         media.connect("notify::error", lambda m, _p: m.get_error() and self._failed(m.get_error().message))
         self.picture.set_paintable(media)
@@ -256,8 +256,17 @@ class ShortsPage(Adw.Bin):
     error_text = ""
 
     def _ended(self, media, _p) -> None:
-        if media.get_ended() and self.auto_next:
+        if not media.get_ended():
+            return
+        if self.auto_next:
             self.next()
+        else:                                          # a Short loops until you move on
+            def again():
+                if self.media is media:
+                    media.seek(0)
+                    media.set_playing(True)
+                return False
+            GLib.idle_add(again)
 
     def toggle_pause(self) -> None:
         if self.phase != "playing" or not self.media:
@@ -276,8 +285,6 @@ class ShortsPage(Adw.Bin):
         self.auto_next = btn.get_active()
         self.win.lib.prefs["shorts_auto"] = self.auto_next
         self.win.lib.save()
-        if self.media:
-            self.media.set_loop(not self.auto_next)
         self._auto_tip()
 
     def _auto_tip(self) -> None:
@@ -334,7 +341,7 @@ class ShortsPage(Adw.Bin):
         h = self.stage.get_height()                    # the tall frame: 9 by 16, as large as fits
         if h > 0:
             w = max(180, min(self.stage.get_width() - 90, int(h * 9 / 16)))
-            if w != self.frame_box.get_width_request():
+            if w != self.frame_box.get_size_request()[0]:
                 self.frame_box.set_size_request(w, -1)
         m = self.media
         if m and m.is_prepared() and m.get_duration() > 0:
