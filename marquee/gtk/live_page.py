@@ -161,8 +161,8 @@ class LivePage(Adw.Bin):
         ruler_row.append(Gtk.Box(width_request=CARD_W + 34))
         self.ruler = Gtk.Fixed()
         self.ruler.set_size_request(int(total), 22)
-        ruler_row.append(Gtk.ScrolledWindow(hadjustment=self.hadj, child=self.ruler, hexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER,
-                                            vscrollbar_policy=Gtk.PolicyType.NEVER))
+        ruler_row.append(Gtk.ScrolledWindow(hadjustment=self.hadj, child=self.ruler, hexpand=True, hscrollbar_policy=Gtk.PolicyType.EXTERNAL,
+                                            vscrollbar_policy=Gtk.PolicyType.EXTERNAL))
         box.append(ruler_row)
 
         self.store = Gio.ListStore(item_type=ChannelItem)
@@ -196,8 +196,8 @@ class LivePage(Adw.Bin):
         star.connect("clicked", lambda b, row=row: self._toggle_fav(row.cid))
         fixed = Gtk.Fixed()
         fixed.set_size_request(int(self.hadj.get_upper()), ROW_H)
-        strip = Gtk.ScrolledWindow(hadjustment=self.hadj, child=fixed, hexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER,
-                                   vscrollbar_policy=Gtk.PolicyType.NEVER, height_request=ROW_H)
+        strip = Gtk.ScrolledWindow(hadjustment=self.hadj, child=fixed, hexpand=True, hscrollbar_policy=Gtk.PolicyType.EXTERNAL,
+                                   vscrollbar_policy=Gtk.PolicyType.EXTERNAL, height_request=ROW_H)
         for w in (card, star, strip):
             row.append(w)
         row.card, row.num, row.logo, row.name, row.star, row.fixed, row.cid = card, num, logo, name, star, fixed, ""
