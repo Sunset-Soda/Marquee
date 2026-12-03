@@ -1117,6 +1117,17 @@ class StreamProxy:
         s.entries[token] = ("retime", local_url)                  # type: ignore[attr-defined]
         return f"http://127.0.0.1:{s.server_address[1]}/{token}/live.ts"
 
+    def passthrough(self, url: str) -> str:
+        """Any stream address (an HLS channel, say) passed through ffmpeg into one plain continuous stream that a player which can
+        only read a byte stream (GTK's) can play. Raises when ffmpeg is missing."""
+        if not ffmpeg_path():
+            raise RuntimeError("Live TV needs ffmpeg for the GTK version. Install it (Fedora: sudo dnf install ffmpeg-free).")
+        s = self._start()
+        self._n += 1
+        token = f"r{self._n}"
+        s.entries[token] = ("retime", url)                        # type: ignore[attr-defined]
+        return f"http://127.0.0.1:{s.server_address[1]}/{token}/live.ts"
+
     def dvr(self, local_url: str) -> str:
         """`local_url` (one of this proxy's own addresses) recorded as it plays, so it can be paused, rewound and sent back to live.
         Add ?back=SECONDS to start that far behind live. Falls back to plain pass-through when ffmpeg is missing or switched off."""

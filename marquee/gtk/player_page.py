@@ -103,7 +103,12 @@ class PlayerPage(Adw.NavigationPage):
         seek.append(self.elapsed)
         seek.append(self.seek)
         seek.append(self.remaining)
+        self.seek_row = seek
+        self.live_label = Gtk.Label(label="● LIVE", xalign=0, visible=False, margin_start=4)
+        self.live_label.add_css_class("error")
+        self.live_label.add_css_class("heading")
         bar.append(seek)
+        bar.append(self.live_label)
 
         row = Gtk.CenterBox()
         left = Gtk.Box(spacing=4)
@@ -166,6 +171,9 @@ class PlayerPage(Adw.NavigationPage):
             self.media.set_playing(False)
             self.media.clear()
         self.item, self._seeked = item, False
+        live = bool(getattr(item, "live", False))
+        self.seek_row.set_visible(not live)           # a channel has no length to drag through
+        self.live_label.set_visible(live)
         self.set_title(item.title)
         self.title.set_title(item.title)
         uri = getattr(item, "uri", "")
@@ -188,6 +196,8 @@ class PlayerPage(Adw.NavigationPage):
         if self._seeked or not media.is_prepared():
             return
         self._seeked = True
+        if getattr(self.item, "live", False):
+            return
         self.seek.set_range(0, max(1.0, media.get_duration() / 1e6))
         if self.item.resumable:                      # carry on where it was left
             media.seek(int(self.item.pos * 1_000_000))
@@ -198,6 +208,9 @@ class PlayerPage(Adw.NavigationPage):
             self.win.toast(f"Can’t play “{self.item.title}”: {err.message}")
 
     def _ended(self, media, _p) -> None:
+        if media.get_ended() and getattr(self.item, "live", False):
+            self.win.toast("The channel stopped sending.")
+            return
         if media.get_ended():
             self._record(self.item, 0.0, media.get_duration() / 1e6)
             if not self.step(1):
@@ -319,7 +332,7 @@ class PlayerPage(Adw.NavigationPage):
         if self._closing:
             return False
         m = self.media
-        if m and m.is_prepared():
+        if m and m.is_prepared() and not getattr(self.item, "live", False):
             pos, dur = m.get_timestamp() / 1e6, m.get_duration() / 1e6
             if dur > 0 and abs(self.seek.get_adjustment().get_upper() - dur) > 0.5:
                 self.seek.set_range(0, dur)

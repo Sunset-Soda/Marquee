@@ -63,3 +63,18 @@ def test_cache_whole_file_and_short_answers():
     cache = sp.BlockCache("u", {}, opener)
     got = b"".join(cache.get(n) for n in range(2))
     assert got == blob
+
+
+def test_passthrough_needs_ffmpeg(monkeypatch):
+    import pytest
+    monkeypatch.setattr(sp, "ffmpeg_path", lambda: None)
+    with pytest.raises(RuntimeError):
+        sp.StreamProxy().passthrough("http://example.com/a.m3u8")
+
+
+def test_passthrough_gives_a_local_stream_address(monkeypatch):
+    monkeypatch.setattr(sp, "ffmpeg_path", lambda: "/bin/true")
+    s = sp.StreamProxy()
+    url = s.passthrough("http://example.com/a.m3u8")
+    assert url.startswith("http://127.0.0.1:") and url.endswith("/live.ts")
+    s._server.shutdown()

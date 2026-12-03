@@ -13,6 +13,8 @@ from ..core.library import KINDS, Library
 from .library_page import LibraryPage
 from .mpris import Mpris
 from .player_page import PlayerPage
+from .live_model import LiveModel
+from .live_page import LivePage
 from .torrent_model import TorrentModel
 from .torrent_page import TorrentPage
 from .youtube_model import YoutubeModel
@@ -73,6 +75,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.player = None                                    # the player page that is on screen, which the media keys answer
         self.mpris = Mpris(self.media_command)
         self.torrents = TorrentModel(self)
+        self.live = LiveModel(self)
         self.connect("close-request", lambda *_: (self.yt.quit(), self.torrents.quit(), False)[2])
         self._actions()
         self.sections: dict[str, Gtk.Widget] = {}
@@ -97,8 +100,10 @@ class MainWindow(Adw.ApplicationWindow):
         self.youtube_page = YoutubePage(self)
         self.stack.add_named(self.youtube_page, "youtube")
         self.stack.add_named(TorrentPage(self), "torrents")
+        self.live_page = LivePage(self)
+        self.stack.add_named(self.live_page, "live")
         for sid, title, icon in ONLINE:
-            if sid not in ("youtube", "torrents"):
+            if sid not in ("youtube", "torrents", "live"):
                 self.stack.add_named(self._soon(title, icon), sid)
 
         # Look for artwork that is missing, as the app opens (items already tried are skipped). Quietly: no toast.
@@ -197,6 +202,10 @@ class MainWindow(Adw.ApplicationWindow):
             self.stack.set_visible_child_name(sid)
             if sid == "youtube":
                 self.youtube_page.opened()
+            elif sid == "live":
+                self.live_page.opened()
+            if sid != "live":
+                self.live_page.stop_preview()
         if self.split.get_collapsed():
             self.split.set_show_content(True)
 
@@ -243,6 +252,11 @@ class MainWindow(Adw.ApplicationWindow):
     def play_video(self, item) -> None:
         """A YouTube video that is ready to play."""
         self.nav.push(PlayerPage(self, item, [item.id], hooks=self.yt))
+
+    def play_live(self, item) -> None:
+        """A channel, full size."""
+        self.live_page.stop_preview()
+        self.nav.push(PlayerPage(self, item, [item.id], hooks=self.live))
 
     def play_torrent(self, item) -> None:
         """A video of the open torrent that has enough of it to start."""
