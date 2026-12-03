@@ -104,7 +104,10 @@ class Selection:
         self._front: bool | None = None                  # for an MP4-style file: is its index at the front?
 
     def needs_tail(self) -> bool:
-        """Must the end of the file be here before the player opens? (Call once the start has arrived.)"""
+        """Must the end of the file be here before the player opens? (Call once the start has arrived.)
+        A player that reads the end of any file at once (GStreamer does, for .mkv too) sets `always_tail` on the torrent."""
+        if getattr(self.t, "always_tail", False):
+            return True
         ext = Path(self.name).suffix.lower()
         if ext in ISO_BASE:
             if self._front is None:
@@ -128,11 +131,19 @@ class Selection:
         return True
 
     def start_progress(self) -> tuple[int, int]:
-        """(bytes of the start that have arrived, bytes needed before the player opens), counted in whole pieces, for a progress bar."""
-        pl = self.t.piece_len
-        a, b = self._pieces(0, min(self.size, HEAD_BYTES))
-        need = min(self.size, HEAD_BYTES)
-        have = min(need, sum(pl for p in range(a, b + 1) if self.t.h.have_piece(p)))
+        """(bytes that have arrived of what is needed before the player opens, that many bytes), for a progress bar.
+        Counts the pieces still arriving too, so the bar moves while a big piece is on its way."""
+        head = min(self.size, HEAD_BYTES)
+        need = head + (min(self.size, TAIL_BYTES) if self.needs_tail() else 0)
+        try:
+            have = int(self.t.h.file_progress()[self.index])
+        except Exception:                                # an older libtorrent: whole pieces only
+            pl = self.t.piece_len
+            a, b = self._pieces(0, head)
+            have = sum(pl for p in range(a, b + 1) if self.t.h.have_piece(p))
+        have = min(have, need)
+        if have >= need and not self.buffered():
+            have = need - 1                              # never full before it really is
         return have, need
 
     def missing(self) -> str:
@@ -183,6 +194,7 @@ class Torrent:
         self.piece_len = 1
         self.files: list[tuple[str, int, int]] = []     # (name, size, offset) for every file in the torrent
         self.current: Selection | None = None
+        self.always_tail = False                        # open only once the end of the file is here too, whatever the format
         self._stop = threading.Event()
 
     # ---- the file list ----------------------------------------------------------------

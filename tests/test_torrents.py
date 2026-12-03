@@ -153,5 +153,30 @@ class TorrentTests(unittest.TestCase):
             px.stop()
 
 
+class AlwaysTailTests(unittest.TestCase):
+    def test_always_tail_waits_for_the_end_of_an_mkv(self):
+        t, h, _ = make([("S/ep.mkv", 20_000_000)], pl=1_000_000)
+        t.wait_metadata(1)
+        sel = t.select(0)
+        h.have = set(range(0, 9))                          # the whole start, none of the end
+        self.assertTrue(sel.buffered())                    # an mkv alone doesn't need the end
+        t.always_tail = True
+        self.assertFalse(sel.buffered())
+        h.have |= {17, 18, 19}
+        self.assertTrue(sel.buffered())
+
+    def test_start_progress_moves_and_is_not_full_before_ready(self):
+        t, h, _ = make([("S/ep.mkv", 20_000_000)], pl=1_000_000)
+        t.wait_metadata(1)
+        t.always_tail = True
+        sel = t.select(0)
+        h.file_progress = lambda: [3_000_000]
+        have, need = sel.start_progress()
+        self.assertEqual((have, need), (3_000_000, torrents.HEAD_BYTES + torrents.TAIL_BYTES))
+        h.file_progress = lambda: [20_000_000]
+        have, need = sel.start_progress()
+        self.assertEqual(have, need - 1)                   # nothing has really arrived by piece
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -64,6 +64,7 @@ class TorrentModel:
             except RuntimeError as e:
                 GLib.idle_add(self._failed, token, str(e))
                 return
+            t.always_tail = True                            # GStreamer reads the end of the file at once, so that has to be here first
             _log("started; waiting for the file list")
             try:
                 if not t.wait_metadata():
