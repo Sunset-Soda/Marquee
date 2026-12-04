@@ -8,6 +8,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 from ..core import youtube as yt
 from . import thumbs
+from .thumbpic import ThumbPic
 from .youtube_model import YoutubeModel
 
 CARD_W, CARD_H = 240, 135
@@ -378,7 +379,7 @@ class YoutubePage(Adw.Bin):
         self.stack.set_visible_child_name("videos")
         for x in lists:
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, width_request=CARD_W)
-            pic = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True, width_request=CARD_W, height_request=CARD_H)
+            pic = ThumbPic(CARD_W, CARD_H)
             pic.add_css_class("yt-thumb")
             thumbs.fill(pic, x["thumb"])
             ov = Gtk.Overlay(child=pic)
@@ -399,7 +400,7 @@ class YoutubePage(Adw.Bin):
         cw, ch = (200, 112) if rows else (CARD_W, CARD_H)
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL if rows else Gtk.Orientation.VERTICAL, spacing=12 if rows else 6,
                       width_request=-1 if rows else CARD_W, halign=Gtk.Align.FILL if rows else Gtk.Align.CENTER, valign=Gtk.Align.START)
-        pic = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True, width_request=cw, height_request=ch)
+        pic = ThumbPic(cw, ch)
         pic.add_css_class("yt-thumb")
         thumbs.fill(pic, v.get("thumb", "") or f"https://i.ytimg.com/vi/{v['id']}/mqdefault.jpg")
         play = Gtk.Button(child=pic)                     # the picture is the play button; the badges and the + sit on top of it, not inside it

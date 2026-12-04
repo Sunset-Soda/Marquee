@@ -10,6 +10,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from . import thumbs
 from .livestream import open_stream
+from .thumbpic import ThumbPic
 from .ytmusic_page import label, set_cover
 
 TILE_W = 250
@@ -59,19 +60,11 @@ def fmt_behind(s: float) -> str:
     return f"-{s // 60}:{s % 60:02d}"
 
 
-def picture(url: str, w: int, h: int) -> Gtk.Picture:
+def picture(url: str, w: int, h: int) -> ThumbPic:
     """A picture at a fixed size, cropped to fill it, that fills in once downloaded."""
-    pic = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True, overflow=Gtk.Overflow.HIDDEN, halign=Gtk.Align.START)
-    pic.set_size_request(w, h)
+    pic = ThumbPic(w, h)
     pic.add_css_class("tw-pic")
-
-    def show(path: str) -> None:
-        try:
-            with open(path, "rb") as f:
-                pic.set_paintable(Gdk.Texture.new_from_bytes(GLib.Bytes.new(f.read())))
-        except (GLib.Error, OSError):
-            pass
-    thumbs.get(url, show)
+    thumbs.fill(pic, url)
     return pic
 
 

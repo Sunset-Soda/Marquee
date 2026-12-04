@@ -734,6 +734,8 @@ class _Handler(BaseHTTPRequestHandler):
         # a channel's own address is tried with ffmpeg's usual look at the stream, then a longer look, then without the sound
         # (when it can't read the sound's settings it can't write the stream at all)
         tries: list[tuple[list[str], bool]] = [(first, False)]
+        if ent and ent[0] == "live" and not first:               # a live YouTube stream with no recording: a short look first (the usual five seconds is a slow start)
+            tries = [(["-analyzeduration", "1500000", "-probesize", "1500000"], False), ([], False)]
         if not first and not m and not dash:
             tries = [([], False), (["-analyzeduration", "15000000", "-probesize", "30000000"], False),
                      (["-analyzeduration", "15000000", "-probesize", "30000000"], True)]
@@ -1082,6 +1084,28 @@ def ffmpeg_path() -> str | None:
     return shutil.which("ffmpeg")
 
 
+_can_record: bool | None = None
+
+
+def can_record() -> bool:
+    """Whether this ffmpeg can keep a live stream on disk. The recorder writes pieces with the segment muxer, which needs the picture's
+    size, and ffmpeg only learns it by decoding: a build with no H.264 decoder of its own (Fedora's ffmpeg-free has only the Cisco
+    stub) cannot, and fails after a few seconds. Asked once."""
+    global _can_record
+    if _can_record is None:
+        import subprocess
+        exe = ffmpeg_path()
+        ok = False
+        if exe:
+            try:
+                out = subprocess.run([exe, "-hide_banner", "-decoders"], capture_output=True, text=True, timeout=15).stdout
+                ok = bool(re.search(r"^\s*V\S*\s+h264\s", out, re.M))
+            except (OSError, subprocess.SubprocessError):
+                ok = True                                    # can't tell: try it
+        _can_record = ok
+    return _can_record
+
+
 def retime_enabled() -> bool:
     """Live streams go through ffmpeg first, when ffmpeg is installed. Set MARQUEE_LIVE_VIA_FFMPEG=0 to hand them to the player directly."""
     import os
@@ -1169,7 +1193,7 @@ class StreamProxy:
     def dvr(self, local_url: str) -> str:
         """`local_url` (one of this proxy's own addresses) recorded as it plays, so it can be paused, rewound and sent back to live.
         Add ?back=SECONDS to start that far behind live. Falls back to plain pass-through when ffmpeg is missing or switched off."""
-        if not retime_enabled() or os.environ.get("MARQUEE_DVR") == "0":
+        if not retime_enabled() or os.environ.get("MARQUEE_DVR") == "0" or not can_record():
             return self.retimed(local_url)
         s = self._start()
         self._n += 1
