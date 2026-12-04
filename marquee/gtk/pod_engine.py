@@ -2,11 +2,18 @@
 something else; the Podcasts page shows and controls it. Where you stopped is written every few seconds."""
 from __future__ import annotations
 
+import re
+import subprocess
 import sys
+import threading
 
 import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, GLib, Gtk
+
+from ..core.streamproxy import ffmpeg_path
+
+UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
 
 def _log(msg: str) -> None:
@@ -14,6 +21,10 @@ def _log(msg: str) -> None:
 
 
 class PodEngine:
+    """An episode is read by ffmpeg and handed to the player as one plain audio stream (the same way live streams are), starting
+    wherever you ask: GTK's own file player crashes inside GStreamer on some podcast files, and this also gives every episode the
+    same seeking. Each seek or skip simply starts the stream again from the new place."""
+
     def __init__(self, win):
         self.win = win
         self.media: Gtk.MediaFile | None = None
@@ -22,8 +33,12 @@ class PodEngine:
         self.error = ""
         self.volume = 1.0
         self.listeners: list = []
-        self._resume = 0.0
+        self._proc: subprocess.Popen | None = None
+        self._base = 0.0                                    # where in the episode the stream now playing began
+        self._probed = 0.0                                  # the length ffmpeg reported
+        self._stderr: list[str] = []
         self._ticks = 0
+        self._starts = 0
         GLib.timeout_add(500, self._tick)
 
     @property
@@ -39,11 +54,10 @@ class PodEngine:
         return bool(self.media and self.media.get_playing())
 
     def position(self) -> float:
-        return self.media.get_timestamp() / 1e6 if self.media and self.media.is_prepared() else 0.0
+        return self._base + (self.media.get_timestamp() / 1e6 if self.media is not None else 0.0)
 
     def duration(self) -> float:
-        d = self.media.get_duration() / 1e6 if self.media and self.media.is_prepared() else 0.0
-        return d or float(self.info.get("dur") or 0)
+        return float(self.info.get("dur") or 0) or self._probed
 
     def changed(self) -> None:
         for fn in list(self.listeners):
@@ -69,33 +83,62 @@ class PodEngine:
         self.save()
         self._drop()
         self.win.music.stop()                               # one sound at a time
-        self.key, self.info, self.error, self._resume = key, i, "", i["pos"]
+        self.key, self.info, self.error, self._probed = key, i, "", 0.0
+        _log(f"playing {i['title'][:60]!r} from {i['pos']:.0f}s")
+        self._open(i["pos"] if i["pos"] > 5 else 0.0)
+
+    def _open(self, at: float, playing: bool = True) -> None:
+        """Start the stream from `at` seconds in."""
+        self._drop_stream()
+        exe = ffmpeg_path()
+        if not exe:
+            self.error = "Podcasts need ffmpeg, which isn’t installed."
+            self.changed()
+            return
+        cmd = [exe, "-hide_banner", "-nostdin", "-loglevel", "info", "-user_agent", UA,
+               "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
+        if at > 0:
+            cmd += ["-ss", f"{at:.2f}"]
+        cmd += ["-i", self.info["url"], "-vn", "-map", "0:a:0", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-flush_packets", "1", "-f", "mpegts", "pipe:1"]
         try:
-            addr = self.win.yt.proxy.add(i["url"], None, buffered=True)
-            media = self.media = Gtk.MediaFile.new_for_file(Gio.File.new_for_uri(addr))
-        except Exception as e:
+            proc = self._proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+        except OSError as e:
             self.error = f"This episode could not be played. {e}"
             self.changed()
             return
+        self._base = at
+        self._stderr = []
+        threading.Thread(target=self._read_stderr, args=(proc,), daemon=True).start()
+        media = self.media = Gtk.MediaFile.new_for_input_stream(Gio.UnixInputStream.new(proc.stdout.fileno(), False))
         media.set_volume(self.volume)
-        media.connect("notify::prepared", self._prepared)
         media.connect("notify::ended", self._ended)
         media.connect("notify::error", self._failed)
         media.connect("notify::playing", lambda *_: self.changed())
-        media.set_playing(True)
+        media.set_playing(playing)
         self.changed()
 
-    def _prepared(self, media, _p) -> None:
-        if media is self.media and media.is_prepared() and self._resume > 5:
-            at, self._resume = self._resume, 0.0
-            if media.is_seekable():
-                media.seek(int(at * 1e6))                   # carry on where it was left
-        self.changed()
+    def _read_stderr(self, proc) -> None:
+        for raw in proc.stderr:
+            line = raw.decode("utf-8", "replace").strip()
+            m = re.match(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", line)
+            if m:
+                self._probed = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+            elif re.search(r"error|failed|invalid|not found|403|404|denied|unsupported", line, re.I):
+                self._stderr.append(line)
+                _log(f"ffmpeg: {line}")
 
     def _ended(self, media, _p) -> None:
-        if media is self.media and media.get_ended() and self.key:
+        if media is not self.media or not media.get_ended() or not self.key:
+            return
+        d = self.duration()
+        if d > 0 and self.position() < d - 45:
+            # the stream stopped well before the end: the file could not be read (or the connection dropped); say so
+            msg = (self._stderr[-1] if self._stderr else "The download stopped early.")
+            _log(f"{self.key}: stopped at {self.position():.0f}s of {d:.0f}s ({msg})")
+            self.error = f"This episode stopped early. {msg}"
+        else:
             self.model.mark_played(self.key, True)
-            self.changed()
+        self.changed()
 
     def _failed(self, media, _p) -> None:
         err = media.get_error()
@@ -104,16 +147,27 @@ class PodEngine:
             self.error = f"This episode could not be played. {err.message}"
             self.changed()
 
-    def _drop(self) -> None:
+    def _drop_stream(self) -> None:
         m, self.media = self.media, None
         if m is not None:
             m.set_playing(False)
             m.clear()
+        p, self._proc = self._proc, None
+        if p is not None:
+            try:
+                p.kill()
+            except OSError:
+                pass
+            threading.Thread(target=p.wait, daemon=True).start()
+
+    _drop = _drop_stream
 
     def toggle(self) -> None:
-        if self.media:
-            if self.media.get_ended():
-                self.media.seek(0)
+        if not self.media:
+            return
+        if self.media.get_ended():
+            self._open(0.0)
+        else:
             self.media.set_playing(not self.media.get_playing())
 
     def pause(self) -> None:
@@ -123,19 +177,19 @@ class PodEngine:
 
     def skip(self, seconds: float) -> None:
         d = self.duration()
-        self.seek(max(0.0, min(d if d > 0 else 1e9, self.position() + seconds)))
+        self.seek(max(0.0, min(d - 1 if d > 1 else 1e9, self.position() + seconds)))
 
     def seek(self, seconds: float) -> None:
-        if self.media and self.media.is_prepared() and self.media.is_seekable():
-            self.media.seek(int(max(0.0, seconds) * 1e6))
+        if self.key and self.media is not None:
+            self._open(max(0.0, seconds), playing=self.playing)
 
     def save(self) -> None:
-        if self.key and self.media and self.media.is_prepared() and self.duration() > 0:
+        if self.key and self.media is not None and self.duration() > 0:
             self.model.save_position(self.key, self.position(), self.duration())
 
     def stop(self) -> None:
         self.save()
-        self._drop()
+        self._drop_stream()
         self.key, self.info, self.error = "", {}, ""
         self.changed()
 
