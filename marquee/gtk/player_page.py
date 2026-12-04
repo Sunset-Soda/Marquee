@@ -7,6 +7,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from .livestream import open_stream
+from . import gstmedia
 from .subs import Subtitles
 from .ytextras import YtExtras
 
@@ -163,6 +164,15 @@ class PlayerPage(Adw.NavigationPage):
         self.start_btn.connect("clicked", self._from_start)
         self.live_btn = Gtk.Button(label="● Live", visible=False, valign=Gtk.Align.CENTER, tooltip_text="Jump to the live edge of the broadcast")
         self.live_btn.connect("clicked", lambda *_: self.go_live(False))
+        self.audio_pop = Gtk.Popover(autohide=True)
+        self.audio_pop.connect("show", lambda *_: self._build_audio_menu())
+        self.audio_btn = Gtk.MenuButton(icon_name="audio-x-generic-symbolic", popover=self.audio_pop, direction=Gtk.ArrowType.UP, visible=False,
+                                        valign=Gtk.Align.CENTER, tooltip_text="Audio track", css_classes=["flat"])
+        self.RATES = [0.75, 1.0, 1.25, 1.5, 2.0]
+        self.rate = 1.0
+        self.speed_box = Gtk.DropDown(model=Gtk.StringList.new(["0.75×", "1×", "1.25×", "1.5×", "2×"]), selected=1, visible=False,
+                                      valign=Gtk.Align.CENTER, tooltip_text="Playback speed")
+        self.speed_box.connect("notify::selected", self._speed_chosen)
         right.append(self.start_btn)
         right.append(self.live_btn)
         right.append(self.extras.list_btn)                 # the same order as the Qt bar: playlist, add, info, subtitles, quality, fullscreen
@@ -170,6 +180,8 @@ class PlayerPage(Adw.NavigationPage):
         right.append(self.extras.info_btn)
         right.append(self.subs.button)
         right.append(self.extras.quality)
+        right.append(self.audio_btn)
+        right.append(self.speed_box)
         right.append(icon_button("view-fullscreen-symbolic", "Fullscreen (F)", self.fullscreen))
         row.set_end_widget(right)
         bar.append(row)
@@ -222,14 +234,23 @@ class PlayerPage(Adw.NavigationPage):
             media = item.media                               # a live channel's picture handed over from the preview
         elif self.ytlive:
             self.opens += 1
-            media = Gtk.MediaFile.new_for_input_stream(open_stream(f"{uri}?back=0&n={self.opens}"))
+            media = self._from_stream(open_stream(f"{uri}?back=0&n={self.opens}"))
         elif getattr(item, "stream", None) is not None:
-            media = Gtk.MediaFile.new_for_input_stream(item.stream)
+            media = self._from_stream(item.stream)
+        elif uri:
+            media = gstmedia.GstMedia.for_uri(uri) if gstmedia.available() else Gtk.MediaFile.new_for_file(Gio.File.new_for_uri(uri))
         else:
-            media = Gtk.MediaFile.new_for_file(Gio.File.new_for_uri(uri) if uri else Gio.File.new_for_path(item.path))
+            media = gstmedia.GstMedia.for_path(item.path) if gstmedia.available() else Gtk.MediaFile.new_for_file(Gio.File.new_for_path(item.path))
         if self.hooks:
             self.hooks.register_player(getattr(item, "video_id", "") or item.id, self)
         self._adopt(media)
+
+    @staticmethod
+    def _from_stream(stream):
+        """A pipe as a player: GStreamer's when it is there (it has the track and speed menus), GTK's own otherwise."""
+        if gstmedia.available():
+            return gstmedia.GstMedia.for_stream(stream)
+        return Gtk.MediaFile.new_for_input_stream(stream)
 
     def _adopt(self, media) -> None:
         """Make `media` the picture on screen (and the one the controls talk to)."""
@@ -244,8 +265,9 @@ class PlayerPage(Adw.NavigationPage):
         media.connect("notify::playing", self._playing_changed)
         media.set_volume(self.volume.get_value())
         media.set_muted(self.mute.get_active())
-        self.picture.set_paintable(media)
+        self.picture.set_paintable(getattr(media, "paintable", media))
         media.set_playing(True)
+        self._refresh_menus()
         self._tell_desktop()
         if media.is_prepared():
             self._prepared(media, None)
@@ -256,7 +278,7 @@ class PlayerPage(Adw.NavigationPage):
         self.opens += 1
         self._still, self._last_pos, self._paused_at = 0, -1.0, 0.0
         self._seeked = False
-        self._adopt(Gtk.MediaFile.new_for_input_stream(open_stream(f"{url}{'&' if '?' in url else '?'}n={self.opens}")))
+        self._adopt(self._from_stream(open_stream(f"{url}{'&' if '?' in url else '?'}n={self.opens}")))
 
     def attach(self, back: float) -> None:
         """Join the recording `back` seconds behind live (0 = the live edge) without asking YouTube for anything new."""
@@ -356,7 +378,38 @@ class PlayerPage(Adw.NavigationPage):
                 print(f"marquee: youtube: the live stream stopped at {pos:.0f}s; starting it again ({self._retries})", flush=True)
                 self.go_live(self._retries > 1)
 
+    def _refresh_menus(self) -> None:
+        """The audio-track and speed menus: only with GStreamer's player, never for a live channel, and the track menu only when there is a choice."""
+        m = self.media
+        can = hasattr(m, "set_rate") and not getattr(self.item, "live", False) and not self.ytlive
+        tracks = m.audio_tracks() if can else []
+        self.audio_btn.set_visible(len(tracks) > 1 and not getattr(self.item, "video_id", ""))
+        self.speed_box.set_visible(can)
+
+    def _speed_chosen(self, box, _p) -> None:
+        self.rate = self.RATES[box.get_selected()]
+        if hasattr(self.media, "set_rate"):
+            self.media.set_rate(self.rate)
+
+    def _build_audio_menu(self) -> None:
+        m = self.media
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin_top=6, margin_bottom=6, margin_start=6, margin_end=6)
+        now = m.current_audio() if hasattr(m, "current_audio") else 0
+        for t in (m.audio_tracks() if hasattr(m, "audio_tracks") else []):
+            b = Gtk.Button(css_classes=["flat"])
+            row = Gtk.Box(spacing=8)
+            row.append(Gtk.Image(icon_name="object-select-symbolic", opacity=1.0 if t["index"] == now else 0.0))
+            row.append(Gtk.Label(label=t["label"], xalign=0, hexpand=True))
+            b.set_child(row)
+            b.connect("clicked", lambda _b, i=t["index"]: (self.audio_pop.popdown(), m.set_audio(i)))
+            box.append(b)
+        self.audio_pop.set_child(box)
+
     def _prepared(self, media, _p) -> None:
+        if media is self.media:
+            self._refresh_menus()
+            if abs(self.rate - 1.0) > 0.01 and hasattr(media, "set_rate") and media.is_prepared():
+                media.set_rate(self.rate)                 # the speed chosen earlier carries over to the next video
         if self._seeked or not media.is_prepared():
             return
         self._seeked = True

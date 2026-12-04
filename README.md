@@ -58,6 +58,16 @@ says it is missing, install it from your distro (the AppImage uses your system's
 | Fedora | `sudo dnf install python3-requests` |
 | Debian / Ubuntu | `sudo apt install python3-requests` |
 
+**GTK version (GNOME and other non-KDE desktops).** It plays through GStreamer, so install the codec plugins and the full ffmpeg, plus
+GStreamer's GTK 4 plugin. With that plugin the video player has the **audio track** menu and the **speed** box; without it
+the player still works, just without those two.
+
+| Distro | Packages |
+|---|---|
+| Arch | `sudo pacman -S gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav gst-plugin-gtk4 ffmpeg` |
+| Fedora | `sudo dnf install gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-plugins-ugly gstreamer1-libav gstreamer1-plugin-gtk4` (with RPM Fusion for the full `ffmpeg`) |
+| Debian / Ubuntu | `sudo apt install gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-gtk4 ffmpeg` |
+
 Nothing else is new to install. The catalogue library for YouTube Music (ytmusicapi) is bundled in the app.
 Run with `python3 -m marquee`, or `pip install .[qt]`. `bash install-desktop.sh` adds the app icon to the Linux taskbar.
 
