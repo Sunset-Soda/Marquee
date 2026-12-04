@@ -6,6 +6,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
+from .livestream import open_stream
+
 HIDE_AFTER = 3          # seconds without the mouse moving before the controls go away
 
 
@@ -48,6 +50,19 @@ class PlayerPage(Adw.NavigationPage):
         self._closing = False
         self._hover_controls = False
         self._hide_id = 0
+        self.ytlive = False           # a live YouTube stream: recorded while it plays, so it can be paused, rewound and sent back to live
+        self.dvr: dict = {}           # {oldest, live, viewerStart, alive}
+        self.hist = False             # playing the earlier part of the broadcast ("From the start"), nothing recorded
+        self.hist_offset = self.hist_total = 0.0
+        self.starting_over = False
+        self.opens = 0
+        self.scrubbing = False
+        self._scrub_id = 0
+        self._paused_at = 0.0
+        self._still = 0
+        self._last_pos = -1.0
+        self._retries = 0
+        self._announced = False
 
         view = Adw.ToolbarView(extend_content_to_top_edge=True, extend_content_to_bottom_edge=True)
         view.set_top_bar_style(Adw.ToolbarStyle.RAISED)
@@ -136,6 +151,13 @@ class PlayerPage(Adw.NavigationPage):
         row.set_center_widget(mid)
 
         right = Gtk.Box(spacing=4)
+        self.start_btn = Gtk.Button(label="⏮ From the start", visible=False, valign=Gtk.Align.CENTER, css_classes=["flat"],
+                                    tooltip_text="Go back to where this broadcast began")
+        self.start_btn.connect("clicked", self._from_start)
+        self.live_btn = Gtk.Button(label="● Live", visible=False, valign=Gtk.Align.CENTER, tooltip_text="Jump to the live edge of the broadcast")
+        self.live_btn.connect("clicked", lambda *_: self.go_live(False))
+        right.append(self.start_btn)
+        right.append(self.live_btn)
         right.append(icon_button("view-fullscreen-symbolic", "Fullscreen (F)", self.fullscreen))
         row.set_end_widget(right)
         bar.append(row)
@@ -172,19 +194,36 @@ class PlayerPage(Adw.NavigationPage):
             self.media.clear()
         self.item, self._seeked = item, False
         live = bool(getattr(item, "live", False))
-        self.seek_row.set_visible(not live)           # a channel has no length to drag through
-        self.live_label.set_visible(live)
+        self.ytlive = bool(getattr(item, "ytlive", False))
+        self.dvr, self.hist, self.starting_over = {}, False, False
+        self._still, self._last_pos, self._paused_at, self._announced = 0, -1.0, 0.0, False
+        self.seek_row.set_visible(not live and not self.ytlive)           # a channel has no length to drag through
+        self.live_label.set_visible(live or (self.ytlive and not getattr(item, "dvr", False)))
+        self.start_btn.set_visible(self.ytlive)
+        self.live_btn.set_visible(self.ytlive)
         self.set_title(item.title)
         self.title.set_title(item.title)
         uri = getattr(item, "uri", "")
         if getattr(item, "media", None) is not None:
-            media = self.media = item.media                  # a live channel's picture handed over from the preview
+            media = item.media                               # a live channel's picture handed over from the preview
+        elif self.ytlive:
+            self.opens += 1
+            media = Gtk.MediaFile.new_for_input_stream(open_stream(f"{uri}?back=0&n={self.opens}"))
         elif getattr(item, "stream", None) is not None:
-            media = self.media = Gtk.MediaFile.new_for_input_stream(item.stream)
+            media = Gtk.MediaFile.new_for_input_stream(item.stream)
         else:
-            media = self.media = Gtk.MediaFile.new_for_file(Gio.File.new_for_uri(uri) if uri else Gio.File.new_for_path(item.path))
+            media = Gtk.MediaFile.new_for_file(Gio.File.new_for_uri(uri) if uri else Gio.File.new_for_path(item.path))
         if self.hooks:
             self.hooks.register_player(getattr(item, "video_id", "") or item.id, self)
+        self._adopt(media)
+
+    def _adopt(self, media) -> None:
+        """Make `media` the picture on screen (and the one the controls talk to)."""
+        old = self.media
+        self.media = media
+        if old is not None and old is not media:
+            old.set_playing(False)
+            old.clear()
         media.connect("notify::prepared", self._prepared)
         media.connect("notify::ended", self._ended)
         media.connect("notify::error", self._failed)
@@ -197,11 +236,117 @@ class PlayerPage(Adw.NavigationPage):
         if media.is_prepared():
             self._prepared(media, None)
 
+    # ---- a live YouTube stream ---------------------------------------------------------------------------
+    def _swap(self, url: str) -> None:
+        """Another stretch of the same stream (each is read from its start through a fresh pipe: a live stream can't be seeked)."""
+        self.opens += 1
+        self._still, self._last_pos, self._paused_at = 0, -1.0, 0.0
+        self._seeked = False
+        self._adopt(Gtk.MediaFile.new_for_input_stream(open_stream(f"{url}{'&' if '?' in url else '?'}n={self.opens}")))
+
+    def attach(self, back: float) -> None:
+        """Join the recording `back` seconds behind live (0 = the live edge) without asking YouTube for anything new."""
+        self._swap(f"{self.item.uri}?back={max(0, round(back))}")
+
+    @property
+    def position(self) -> float:
+        return self.media.get_timestamp() / 1e6 if self.media is not None else 0.0
+
+    @property
+    def dvr_on(self) -> bool:
+        return self.ytlive and bool(getattr(self.item, "dvr", False)) and bool(self.dvr.get("alive"))
+
+    @property
+    def behind(self) -> float:
+        d = self.dvr
+        return max(0.0, d["live"] - (d["viewerStart"] + self.position)) if self.dvr_on else 0.0
+
+    @property
+    def hist_at(self) -> float:
+        return min(self.hist_total, self.hist_offset + self.position)
+
+    def go_live(self, full: bool) -> None:
+        if not self.ytlive:
+            return
+        if self.hist:
+            self.hist, self.starting_over, full, self.dvr = False, False, True, {}   # leave the earlier part: a fresh start at the live edge
+        if not full and self.dvr_on:
+            self.attach(0)
+            return
+        self._still, self._last_pos, self._paused_at = 0, -1.0, 0.0
+        if self.hooks:
+            self.hooks.reopen_live(self)
+
+    def nudge(self, seconds: float) -> None:
+        if self.hist:
+            self.hooks.history_open(self.item.video_id, max(0.0, min(self.hist_total, self.hist_at + seconds)))
+        elif self.dvr_on:
+            self.attach(max(0.0, self.behind - seconds))
+
+    def _from_start(self, *_) -> None:
+        if self.starting_over or not self.hooks:
+            return
+        self.starting_over = True
+        self.start_btn.set_label("Fetching…")
+        self.hooks.history_open(self.item.video_id, 0.0)
+
+    def history_ready(self, url: str, offset: float, total: float) -> None:
+        self.starting_over = False
+        self.start_btn.set_label("⏮ From the start")
+        first = not self.hist
+        self.hist, self.hist_offset, self.hist_total, self.dvr = True, offset, total, {}
+        self._swap(url)
+        if first:
+            self.win.toast(f"Going back {round(total / 60)} minutes, to where this stream began. Press Live to return.")
+
+    def history_failed(self, message: str) -> None:
+        self.starting_over = False
+        self.start_btn.set_label("⏮ From the start")
+        self.win.toast(message)
+
+    def _live_tick(self, n: int) -> None:
+        """Every quarter second while a live YouTube stream plays: the rewind bar, and a check that the picture is still moving."""
+        if n % 4 == 0 and self.item.dvr and not self.hist and self.hooks:
+            self.dvr = self.hooks.dvr_status(self.item)
+        d = self.dvr
+        show = self.hist or (self.dvr_on and d["live"] - d["oldest"] > 6)
+        self.seek_row.set_visible(bool(show))
+        self.live_label.set_visible(not show and not self.item.dvr)
+        if show:
+            lo, hi = (0.0, max(1.0, self.hist_total)) if self.hist else (float(d["oldest"]), max(d["oldest"] + 1.0, d["live"]))
+            at = self.hist_at if self.hist else min(hi, d["viewerStart"] + self.position)
+            if not self.scrubbing:
+                self.seek.set_range(lo, hi)
+                self.seek.set_value(at)
+                if self.hist:
+                    self.elapsed.set_text(fmt(at))
+                    self.remaining.set_text(fmt(self.hist_total))
+                else:
+                    self.elapsed.set_text(f"-{fmt(self.behind)}" if self.behind > 4 else "Live")
+                    self.remaining.set_text(f"{fmt(d['live'] - d['oldest'])} rec.")
+        playing = bool(self.media and self.media.get_playing())
+        away = self.hist or (self.behind > 4 if self.dvr_on else not playing)
+        if away:
+            self.live_btn.add_css_class("suggested-action")
+        else:
+            self.live_btn.remove_css_class("suggested-action")
+        if n % 12 == 0 and playing and not self.hist:           # about every 3 seconds: has the picture stopped (its addresses ran out)?
+            pos = self.position
+            if pos == self._last_pos:
+                self._still += 1
+            else:
+                self._still, self._retries = 0, 0
+            self._last_pos = pos
+            if self._still >= 3 and self._retries < 3:
+                self._retries += 1
+                print(f"marquee: youtube: the live stream stopped at {pos:.0f}s; starting it again ({self._retries})", flush=True)
+                self.go_live(self._retries > 1)
+
     def _prepared(self, media, _p) -> None:
         if self._seeked or not media.is_prepared():
             return
         self._seeked = True
-        if getattr(self.item, "live", False):
+        if getattr(self.item, "live", False) or self.ytlive:
             return
         self.seek.set_range(0, max(1.0, media.get_duration() / 1e6))
         if self.item.resumable:                      # carry on where it was left
@@ -213,6 +358,13 @@ class PlayerPage(Adw.NavigationPage):
             self.win.toast(f"Can’t play “{self.item.title}”: {err.message}")
 
     def _ended(self, media, _p) -> None:
+        if media is not self.media:
+            return
+        if media.get_ended() and self.ytlive:
+            if self.hist:
+                self.win.toast("That was as far as the earlier part goes. Going back to live.")
+            self.go_live(True)
+            return
         if media.get_ended() and getattr(self.item, "live", False):
             self.win.toast("The channel stopped sending.")
             return
@@ -224,6 +376,16 @@ class PlayerPage(Adw.NavigationPage):
     def _playing_changed(self, media, _p) -> None:
         self.play_btn.set_icon_name("media-playback-pause-symbolic" if media.get_playing() else "media-playback-start-symbolic")
         self._tell_desktop()
+        if media is self.media and self.ytlive:
+            now = GLib.get_monotonic_time() / 1e6
+            if not media.get_playing():
+                self._paused_at = now
+            elif self._paused_at and now - self._paused_at > 15 and not self.dvr_on and not self.hist:
+                self._paused_at = 0.0
+                print("marquee: youtube: resumed a live stream after a pause; going back to live", flush=True)
+                GLib.idle_add(lambda: (self.go_live(True), False)[1])
+            else:
+                self._paused_at = 0.0
         if not media.get_playing():
             self._wake()                                # keep the controls up while paused
 
@@ -234,6 +396,9 @@ class PlayerPage(Adw.NavigationPage):
             self.media.set_playing(not self.media.get_playing())
 
     def skip(self, seconds: float) -> None:
+        if self.ytlive:
+            self.nudge(seconds)
+            return
         m = self.media
         if m and m.is_prepared():
             m.seek(int(max(0.0, min(m.get_duration() / 1e6, m.get_timestamp() / 1e6 + seconds)) * 1_000_000))
@@ -285,6 +450,22 @@ class PlayerPage(Adw.NavigationPage):
 
     # ---- the widgets talking to the stream --------------------------------------------------------------
     def _seek_to(self, scale, scroll, value) -> bool:
+        if self.ytlive:                                 # a drag on the rewind bar counts when it has stopped moving for a moment
+            self.scrubbing = True
+            self._scrub_id += 1
+            mine = self._scrub_id
+
+            def done():
+                if mine != self._scrub_id:
+                    return False
+                self.scrubbing = False
+                if self.hist:
+                    self.hooks.history_open(self.item.video_id, value)
+                elif self.dvr_on and abs(value - (self.dvr["viewerStart"] + self.position)) > 3:
+                    self.attach(max(0.0, self.dvr["live"] - value))
+                return False
+            GLib.timeout_add(450, done)
+            return False
         if self.media and self.media.is_prepared():
             self.media.seek(int(value * 1_000_000))
         return False                                    # let the slider move to where it was dragged
@@ -337,6 +518,10 @@ class PlayerPage(Adw.NavigationPage):
         if self._closing:
             return False
         m = self.media
+        if self.ytlive:
+            self._ticks = getattr(self, "_ticks", 0) + 1
+            self._live_tick(self._ticks)
+            return True
         if m and m.is_prepared() and not getattr(self.item, "live", False):
             pos, dur = m.get_timestamp() / 1e6, m.get_duration() / 1e6
             if dur > 0 and abs(self.seek.get_adjustment().get_upper() - dur) > 0.5:
@@ -369,7 +554,7 @@ class PlayerPage(Adw.NavigationPage):
 
     def _save(self, *_) -> None:
         m = self.media
-        if m is None or not m.is_prepared() or not self._seeked:
+        if m is None or not m.is_prepared() or not self._seeked or self.ytlive:
             return
         pos, dur = m.get_timestamp() / 1e6, m.get_duration() / 1e6
         if pos > 0 and not m.get_ended():

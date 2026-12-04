@@ -106,7 +106,12 @@ class YoutubePage(Adw.Bin):
 
         self.search = Gtk.SearchEntry(placeholder_text="Search YouTube or paste a link", hexpand=True)
         self.search.connect("activate", self._search_enter)
-        bar = Gtk.SearchBar(child=self.search)
+        self.live_only = Gtk.ToggleButton(label="Live", tooltip_text="Search for streams that are live now")
+        self.live_only.connect("toggled", lambda *_: self._search_enter())
+        row = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
+        row.append(self.search)
+        row.append(self.live_only)
+        bar = Gtk.SearchBar(child=row)
         bar.connect_entry(self.search)
         self.search_btn.bind_property("active", bar, "search-mode-enabled", GObject.BindingFlags.BIDIRECTIONAL)
         view.add_top_bar(bar)
@@ -201,6 +206,12 @@ class YoutubePage(Adw.Bin):
 
     def _search_enter(self, *_) -> None:
         text = self.search.get_text().strip()
+        if self.live_only.get_active() and self.model.available and yt.parse_url(text)[0] not in ("video", "channel"):
+            self.mode = "search"
+            self.model.search_live(text)
+            self._sig = None
+            self._changed()
+            return
         if not text:
             return
         kind, _ident = yt.parse_url(text)
@@ -369,8 +380,7 @@ class YoutubePage(Adw.Bin):
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, width_request=CARD_W)
             pic = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True, width_request=CARD_W, height_request=CARD_H)
             pic.add_css_class("yt-thumb")
-            if x["thumb"]:
-                thumbs.get(x["thumb"], lambda path, pic=pic: pic.set_filename(path))
+            thumbs.fill(pic, x["thumb"])
             ov = Gtk.Overlay(child=pic)
             n = Gtk.Label(label=f"{x['count']} videos", halign=Gtk.Align.END, valign=Gtk.Align.END)
             n.add_css_class("yt-badge")
@@ -391,7 +401,7 @@ class YoutubePage(Adw.Bin):
                       width_request=-1 if rows else CARD_W, halign=Gtk.Align.FILL if rows else Gtk.Align.CENTER, valign=Gtk.Align.START)
         pic = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True, width_request=cw, height_request=ch)
         pic.add_css_class("yt-thumb")
-        thumbs.get(v.get("thumb", "") or f"https://i.ytimg.com/vi/{v['id']}/mqdefault.jpg", lambda path: pic.set_filename(path))
+        thumbs.fill(pic, v.get("thumb", "") or f"https://i.ytimg.com/vi/{v['id']}/mqdefault.jpg")
         play = Gtk.Button(child=pic)                     # the picture is the play button; the badges and the + sit on top of it, not inside it
         play.add_css_class("flat")
         play.add_css_class("card")

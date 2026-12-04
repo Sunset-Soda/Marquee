@@ -201,6 +201,11 @@ class YoutubeModel:
         self.results = []
         self.job("search", lambda: self.dlp.search(query), lambda d: setattr(self, "results", d), replace=True)
 
+    def search_live(self, query: str) -> None:
+        """Streams that are live now (the Live choice in the search box)."""
+        self.results = []
+        self.job("search", lambda: self.dlp.search_live(query.strip() or "live"), lambda d: setattr(self, "results", d), replace=True)
+
     def open_url(self, text: str) -> bool:
         """A pasted YouTube address: play the video or open the channel. False if it isn't one."""
         kind, ident = yt.parse_url(text)
@@ -336,9 +341,6 @@ class YoutubeModel:
         if info.get("speed"):
             old = self.store.speed
             self.store.set_speed(0.5 * old + 0.5 * info["speed"] if old else info["speed"])
-        if info.get("live"):
-            self.win.toast("Live streams aren’t in the GTK version yet.")
-            return
         self.current_file = info.get("file", "")
         yt.set_playing(self.current_file)
         known = self.known.get(vid, {})
@@ -358,9 +360,103 @@ class YoutubeModel:
 
     def make_item(self, info: dict, pos: float):
         vid = info["id"]
+        if info.get("live"):
+            # a live stream is kept on disk while it plays (core/streamproxy.py Dvr), so it can be paused, rewound and sent back to live
+            base = self.proxy.add_live(info["url"], info.get("headers"), refresh=lambda: self._live_address(vid))
+            uri = self.proxy.dvr(base)
+            return SimpleNamespace(id=f"yt:{vid}", video_id=vid, title=info["title"] or self.known.get(vid, {}).get("title", ""),
+                                   sub=info["channel"], path="", uri=uri, pos=0.0, resumable=False, exists=True, res=info.get("res", 360),
+                                   dur=0, live=False, ytlive=True, dvr=self.proxy.dvr_status(uri) is not None)
         return SimpleNamespace(id=f"yt:{vid}", video_id=vid, title=info["title"] or self.known.get(vid, {}).get("title", ""),
                                sub=info["channel"], path="", uri=self._address(info), pos=pos, resumable=pos > 10,
                                exists=True, res=info.get("res", 360), dur=info.get("dur", 0))
+
+    # ---- live streams: the recording's state, going back to the beginning, starting again --------------------
+    def dvr_status(self, item) -> dict:
+        """{oldest, live, viewerStart, alive} for a live stream that is being recorded, in seconds from the start of the recording."""
+        return self.proxy.dvr_status(getattr(item, "uri", "")) or {}
+
+    def _live_address(self, video_id: str):
+        """A fresh playlist address for a live stream that is playing (YouTube stops honouring one after about a dozen pieces)."""
+        good = getattr(self, "_live_client", "") or self.dlp._client.replace("+login", "")
+        info = None
+        if good:                                            # the way that worked a moment ago, with nothing else tried first
+            try:
+                info = self.dlp.resolve(video_id, quality="auto", fast=False, uncapped=True, clients=[good])
+            except Exception:
+                info = None
+        if info is None:
+            info = self.dlp.resolve(video_id, quality="auto", fast=False, uncapped=True)
+        self._live_client = self.dlp._client.replace("+login", "")
+        return info["url"], info.get("headers")
+
+    def _numbered_pieces(self, video_id: str) -> str:
+        """The local address of a running live stream's numbered pieces (reaching its true beginning), or "" when YouTube does not offer them."""
+        from ..core import dashstart
+        from ..core.streamproxy import retime_enabled
+        from ..core.youtube import js_runtime_args
+        if not retime_enabled():
+            return ""
+        exe = self.dlp.exe
+        try:
+            v, a, h = dashstart.resolve(exe, video_id, js_runtime_args())
+        except Exception as e:
+            _log(f"history {video_id}: no numbered pieces ({e})")
+            return ""
+        _log(f"history {video_id}: numbered pieces found")
+        return self.proxy.add_dash(dashstart.DashSource(v, a, h, refresh=lambda: dashstart.resolve(exe, video_id, js_runtime_args())))
+
+    def history_open(self, video_id: str, offset: float) -> None:
+        """Play a live stream from `offset` seconds after the first piece YouTube still lists (0 = the very beginning of what it keeps).
+        The player page gets history_ready(url, where it starts, how long the stretch is) or history_failed(message)."""
+        def work():
+            import urllib.request
+            try:
+                hist = self.__dict__.setdefault("_hist", {})
+                numbered = hist.get(("n", video_id))
+                if numbered is None:                        # first choice: the numbered pieces the website uses, back to the true beginning
+                    numbered = hist[("n", video_id)] = self._numbered_pieces(video_id)
+                if numbered:
+                    try:
+                        with urllib.request.urlopen(f"{numbered}/info", timeout=60) as r:
+                            total = float(r.headers.get("X-Total-Seconds") or 0)
+                        if total > 0:
+                            at = max(0.0, min(offset, total))
+                            url = self.proxy.passthrough(f"{numbered}/dash?from={at:.1f}")
+                            _log(f"history {video_id}: opening {at:.0f}s into the {total / 60:.0f} minutes since the broadcast began")
+                            GLib.idle_add(self._history_done, video_id, url, at, total)
+                            return
+                    except Exception as e:
+                        _log(f"history {video_id}: numbered pieces failed ({e}); using the playlist instead")
+                        hist[("n", video_id)] = False
+                local = hist.get(video_id)
+                if not local:
+                    url, headers = self._live_address(video_id)
+                    local = hist[video_id] = self.proxy.add_live(url, headers, refresh=lambda: self._live_address(video_id))
+                with urllib.request.urlopen(f"{local}?from={max(0.0, offset):.1f}", timeout=30) as r:
+                    total = float(r.headers.get("X-Total-Seconds") or 0)
+                if total <= 0:
+                    raise RuntimeError("YouTube listed no earlier part of this stream")
+                url = self.proxy.passthrough(f"{local}?from={max(0.0, offset):.1f}")
+                _log(f"history {video_id}: opening {offset:.0f}s into the {total / 60:.0f} minutes YouTube lists of this stream")
+                GLib.idle_add(self._history_done, video_id, url, max(0.0, min(offset, total)), total)
+            except Exception as e:
+                _log(f"history: could not open the earlier part of {video_id}: {e}")
+                GLib.idle_add(self._history_done, video_id, "", 0.0, 0.0)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _history_done(self, video_id: str, url: str, at: float, total: float) -> bool:
+        page = self._open_players.get(video_id)
+        if page is not None:
+            if url:
+                page.history_ready(url, at, total)
+            else:
+                page.history_failed("Could not open the earlier part of this broadcast.")
+        return False
+
+    def reopen_live(self, page) -> None:
+        """Ask YouTube for a fresh address every time: reloading the old one can be refused (HTTP 403) and then nothing plays."""
+        self.play(page.item.video_id, then=page.load)
 
     # a 360p start, then the bigger picture downloads behind it and the player switches over
     def _start_upgrade(self, vid: str, up: dict) -> None:

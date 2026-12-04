@@ -6,7 +6,9 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from gi.repository import GLib
+import sys
+
+from gi.repository import Gdk, GLib
 
 _pool = ThreadPoolExecutor(max_workers=6)
 _dir = Path(GLib.get_user_cache_dir()) / "marquee" / "gtk-thumbs"
@@ -35,7 +37,25 @@ def get(url: str, done) -> None:
             tmp = p.with_suffix(".part")
             tmp.write_bytes(data)
             tmp.replace(p)
-        except Exception:                                  # a missing picture just stays blank
+        except Exception as e:                             # a missing picture just stays blank
+            print(f"marquee: thumbnail {url[:70]}: {e}", file=sys.stderr, flush=True)
             return
         GLib.idle_add(done, str(p))
     _pool.submit(work)
+
+
+def fill(pic, url: str) -> None:
+    """Put the picture at url into a Gtk.Picture (or Gtk.Image) once it is on disk. Read as bytes and sniffed by content, which
+    works whatever the cached file is called and whatever the type (a Gtk.Picture.set_filename needs a type it can guess)."""
+    def show(path: str) -> None:
+        try:
+            with open(path, "rb") as f:
+                tex = Gdk.Texture.new_from_bytes(GLib.Bytes.new(f.read()))
+        except (GLib.Error, OSError) as e:
+            print(f"marquee: thumbnail {path}: can't be read: {e}", file=sys.stderr, flush=True)
+            return
+        if hasattr(pic, "set_paintable"):
+            pic.set_paintable(tex)
+        else:
+            pic.set_from_paintable(tex)
+    get(url, show)
