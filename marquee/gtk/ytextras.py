@@ -33,8 +33,8 @@ class YtExtras:
         self.info_btn = Gtk.ToggleButton(label="Info", visible=False, valign=Gtk.Align.CENTER, css_classes=["flat"],
                                          tooltip_text="Description, chapters and comments (I)")
         self.info_btn.connect("toggled", lambda b: self._toggled(b, "info"))
-        self.add_btn = Gtk.Button(label="Add to Playlist", visible=False, valign=Gtk.Align.CENTER, css_classes=["flat"],
-                                  tooltip_text="Add to one of your playlists")
+        self.add_btn = Gtk.Button(icon_name="list-add-symbolic", visible=False, valign=Gtk.Align.CENTER, css_classes=["flat"],
+                                  tooltip_text="Add to Playlist")
         self.add_btn.connect("clicked", self._add)
         self.quality = Gtk.DropDown(model=Gtk.StringList.new(["Auto"]), visible=False, valign=Gtk.Align.CENTER, tooltip_text="Video quality")
         self.quality.connect("notify::selected", self._quality_chosen)

@@ -172,6 +172,7 @@ class MainWindow(Adw.ApplicationWindow):
     # ---- sidebar -------------------------------------------------------------------------
     def _build_sidebar(self) -> Adw.NavigationPage:
         self.rows: dict[str, Gtk.ListBoxRow] = {}
+        self.count_labels: dict[str, Gtk.Label] = {}
         lst = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         lst.add_css_class("navigation-sidebar")
         lst.connect("row-selected", self._row_selected)
@@ -179,7 +180,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._heading(lst, "Media")
         for k in KINDS:
             n = self.lib.count(k.id) if k.id != "podcast" else 0
-            self._add_row(lst, k.id, k.name, KIND_ICON.get(k.id) or k.gtk_icon, str(n) if n else "")
+            self._add_row(lst, k.id, k.name, KIND_ICON.get(k.id) or k.gtk_icon, str(n) if n else "", counted=k.id != "podcast")
         self._heading(lst, "Livestreaming")
         for sid, title, icon in ONLINE:
             self._add_row(lst, sid, title, icon)
@@ -193,6 +194,7 @@ class MainWindow(Adw.ApplicationWindow):
         scroll = Gtk.ScrolledWindow(child=lst, vexpand=True)
         view.set_content(scroll)
         page = Adw.NavigationPage(title="Marquee", child=view)
+        GLib.timeout_add_seconds(3, self.refresh_counts)
         self.sidebar_list = lst
         return page
 
@@ -204,17 +206,29 @@ class MainWindow(Adw.ApplicationWindow):
         row.set_child(label)
         lst.append(row)
 
-    def _add_row(self, lst: Gtk.ListBox, sid: str, title: str, icon: str, count: str = "") -> None:
+    def refresh_counts(self) -> bool:
+        """The numbers beside Movies, Shows and so on follow the library as things are added, removed or finished scanning."""
+        for sid, label in self.count_labels.items():
+            n = self.lib.count(sid)
+            text = str(n) if n else ""
+            if label.get_label() != text:
+                label.set_label(text)
+            label.set_visible(bool(text))
+        return True
+
+    def _add_row(self, lst: Gtk.ListBox, sid: str, title: str, icon: str, count: str = "", counted: bool = False) -> None:
         row = Gtk.ListBoxRow()
         row.section_id = sid
         box = Gtk.Box(spacing=12, margin_top=10, margin_bottom=10, margin_start=12, margin_end=12)
         box.append(icon_widget(icon))
         box.append(Gtk.Label(label=title, xalign=0, hexpand=True))
-        if count:
-            n = Gtk.Label(label=count)
+        if count or counted:
+            n = Gtk.Label(label=count, visible=bool(count))
             n.add_css_class("dim-label")
             n.add_css_class("caption")
             box.append(n)
+            if counted:
+                self.count_labels[sid] = n
         row.set_child(box)
         lst.append(row)
         self.rows[sid] = row

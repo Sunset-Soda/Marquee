@@ -53,8 +53,23 @@ class PodEngine:
     def playing(self) -> bool:
         return bool(self.media and self.media.get_playing())
 
+    @property
+    def speed(self) -> float:
+        return float(self.model.store.speed or 1.0)
+
+    def set_speed(self, rate: float) -> None:
+        """Faster or slower: ffmpeg changes the pitch-preserving tempo, so the stream is started again from where it is."""
+        if abs(rate - self.speed) < 0.01:
+            return
+        at = self.position() if self.media is not None else 0.0
+        self.model.store.set_speed(rate)
+        if self.key and self.media is not None:
+            self._open(at, playing=self.playing)
+        self.changed()
+
     def position(self) -> float:
-        return self._base + (self.media.get_timestamp() / 1e6 if self.media is not None else 0.0)
+        # the stream's own clock runs at the chosen speed, so a second of it covers `speed` seconds of the episode
+        return self._base + (self.media.get_timestamp() / 1e6 if self.media is not None else 0.0) * self.speed
 
     def duration(self) -> float:
         return float(self.info.get("dur") or 0) or self._probed
@@ -99,7 +114,10 @@ class PodEngine:
                "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
         if at > 0:
             cmd += ["-ss", f"{at:.2f}"]
-        cmd += ["-i", self.info["url"], "-vn", "-map", "0:a:0", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-flush_packets", "1", "-f", "mpegts", "pipe:1"]
+        cmd += ["-i", self.info["url"], "-vn", "-map", "0:a:0"]
+        if abs(self.speed - 1.0) > 0.01:
+            cmd += ["-af", f"atempo={self.speed:.3f}"]
+        cmd += ["-c:a", "aac", "-b:a", "128k", "-ac", "2", "-flush_packets", "1", "-f", "mpegts", "pipe:1"]
         try:
             proc = self._proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
         except OSError as e:

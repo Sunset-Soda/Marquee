@@ -41,7 +41,7 @@ class ShortsPage(Adw.Bin):
         self.media: Gtk.MediaFile | None = None
         self.muted = False
         self.paused = False
-        self.auto_next = bool(win.lib.prefs.get("shorts_auto", False))
+        self.auto_next = bool(win.lib.prefs.get("shorts_autoscroll", True))
         self._gate = False
         self.model.listeners.append(self._list_changed)
         self.model.ready_listeners.append(self._ready)
@@ -284,7 +284,7 @@ class ShortsPage(Adw.Bin):
 
     def _auto_toggled(self, btn) -> None:
         self.auto_next = btn.get_active()
-        self.win.lib.prefs["shorts_auto"] = self.auto_next
+        self.win.lib.prefs["shorts_autoscroll"] = self.auto_next
         self.win.lib.save()
         self._auto_tip()
 

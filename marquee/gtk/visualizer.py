@@ -8,7 +8,7 @@ gi.require_version("Graphene", "1.0")
 gi.require_version("Gsk", "4.0")
 from gi.repository import Gdk, GLib, Graphene, Gsk, Gtk
 
-STYLES = (("bars", "Bars"), ("mirror", "Mirror"), ("wave", "Wave"), ("dots", "Dots"), ("off", "Off"))
+STYLES = (("bars", "Bars"), ("mirror", "Mirror"), ("wave", "Wave"), ("dots", "Dots"), ("scope", "Scope"), ("off", "Off"))
 
 
 class Visualizer(Gtk.Widget):
@@ -18,6 +18,7 @@ class Visualizer(Gtk.Widget):
         super().__init__()
         self.full = full
         self.bands: list[float] = []
+        self.wave: list[float] = []
         self.style = "bars"
         self.color = Gdk.RGBA()
         self.color.parse("#c2a0ff")
@@ -41,8 +42,8 @@ class Visualizer(Gtk.Widget):
             self._dot = Gdk.MemoryTexture.new(n, n, Gdk.MemoryFormat.R8G8B8A8_PREMULTIPLIED, GLib.Bytes.new(bytes(buf)), n * 4)
         return self._dot
 
-    def update(self, bands: list[float], style: str) -> None:
-        self.bands, self.style = bands, style
+    def update(self, bands: list[float], style: str, wave: list[float] | None = None) -> None:
+        self.bands, self.style, self.wave = bands, style, wave or []
         self.queue_draw()
 
     # ---- drawing ---------------------------------------------------------------------------------------
@@ -83,6 +84,8 @@ class Visualizer(Gtk.Widget):
             for i in range(m):
                 bh = max(3.0, self._at(i, m) * h * 0.95)
                 self._fill(snap, i * bw, h - bh, bw + 0.5, bh, 0, alpha * 0.6)
+        elif style == "scope":
+            self._scope(snap, w, h, alpha)
         elif style == "dots":
             cols = n if self.full else 32
             rows = 9
@@ -99,6 +102,17 @@ class Visualizer(Gtk.Widget):
                 for rc in rects:
                     snap.append_texture(tex, rc)
                 snap.pop()
+
+    def _scope(self, snap: Gtk.Snapshot, w: float, h: float, alpha: float) -> None:
+        """The waveform as one thick line through the middle: each step is a thin bar joining one sample to the next."""
+        wv = self.wave or [0.0]
+        cnt = len(wv)
+        step = w / max(1, cnt - 1)
+        thick = 3.0
+        for i in range(cnt - 1):
+            y1, y2 = h / 2 + wv[i] * h * 0.45, h / 2 + wv[i + 1] * h * 0.45
+            top = min(y1, y2) - thick / 2
+            self._fill(snap, i * step, top, step + 1.0, abs(y2 - y1) + thick, thick / 2, alpha)
 
     def do_snapshot(self, snap: Gtk.Snapshot) -> None:
         w, H = float(self.get_width()), float(self.get_height())

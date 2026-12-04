@@ -176,6 +176,15 @@ class MusicEngine:
             pass
         return [0.0] * spectrum.BANDS
 
+    def wave(self) -> list[float]:
+        """The waveform around the playing position, for the Scope style."""
+        try:
+            if self._analyzer:
+                return self._analyzer.wave(self.position())
+        except Exception:
+            pass
+        return [0.0] * 96
+
     def _start_analyzer(self, track_id: str, addr: str) -> bool:
         if self.current == track_id and self._analyzer is None:
             try:

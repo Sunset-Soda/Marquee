@@ -142,7 +142,8 @@ class NowPlayingPage(Adw.Bin):
         showing = m.lyrics_on
         self.small_viz.set_visible(showing and self.viz_style != "off")
         self.full_viz.set_visible(not showing and self.viz_style != "off")
-        (self.small_viz if showing else self.full_viz).update(bands, self.viz_style)
+        wave = m.wave() if self.viz_style == "scope" else None
+        (self.small_viz if showing else self.full_viz).update(bands, self.viz_style, wave)
         if not showing:                                          # stand the wide one on the bottom edge of the cover
             ok, b = self.art.compute_bounds(self.stage)
             if ok:

@@ -159,6 +159,12 @@ class PodcastsPage(Adw.Bin):
         self.bar_play = button("media-playback-start-symbolic", "Play / pause", self.engine.toggle, "suggested-action")
         top.append(self.bar_play)
         top.append(button("media-seek-forward-symbolic", "Forward 30 seconds", lambda: self.engine.skip(30)))
+        self.RATES = [0.8, 1.0, 1.25, 1.5, 1.75, 2.0]
+        cur = self.engine.speed
+        self.speed_box = Gtk.DropDown(model=Gtk.StringList.new(["0.8×", "1×", "1.25×", "1.5×", "1.75×", "2×"]), valign=Gtk.Align.CENTER,
+                                      selected=self.RATES.index(cur) if cur in self.RATES else 1, tooltip_text="Playback speed")
+        self.speed_box.connect("notify::selected", lambda b, _p: self.engine.set_speed(self.RATES[b.get_selected()]))
+        top.append(self.speed_box)
         top.append(button("window-close-symbolic", "Stop and close the player", self.engine.stop))
         bar.append(top)
         row = Gtk.Box(spacing=8)
