@@ -88,7 +88,8 @@ class PlayerPage(Adw.NavigationPage):
         overlay.add_overlay(self.extras.revealer)
         view.set_content(overlay)
 
-        view.add_bottom_bar(self._build_controls())
+        self.controls = self._build_controls()
+        view.add_bottom_bar(self.controls)
         self.set_child(view)
 
         click = Gtk.GestureClick()

@@ -150,6 +150,9 @@ class YtExtras:
             self.revealer.set_reveal_child(False)
             GLib.timeout_add(300, lambda: (self.revealer.set_visible(bool(self.kind)), False)[1])
             return
+        # the picture runs under the title bar and the control bar, so keep the panel (and its close button) clear of both
+        self.revealer.set_margin_top(max(self.page.header.get_height(), 47))
+        self.revealer.set_margin_bottom(max(self.page.controls.get_height(), 90))
         self.revealer.set_visible(True)
         (self._build_list if kind == "list" else self._build_info)()
         self.revealer.set_reveal_child(True)
