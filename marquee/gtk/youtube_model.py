@@ -32,6 +32,7 @@ class YoutubeModel:
         self.results: list[dict] = []
         self.channel: dict = {}
         self.playlist: dict = {}                      # an opened playlist of your own: {id, title, videos}
+        self._resume: dict[str, float] = {}           # where to carry on after a change of picture quality
         self.queue: list[str] = []                    # video ids that play one after another
         self.known: dict[str, dict] = {}
         self.note = ""
@@ -347,7 +348,8 @@ class YoutubeModel:
         row = dict(known) if known else {"id": vid}
         row.update({"id": vid, "title": info["title"] or row.get("title", ""), "channel": info["channel"] or row.get("channel", ""),
                     "thumb": row.get("thumb") or info["thumb"], "dur": info["dur"] or row.get("dur", 0)})
-        pos = self.store.resume_at(vid)
+        pos = self._resume.pop(vid, None)
+        pos = self.store.resume_at(vid) if pos is None else pos
         item = self.make_item(info, pos)
         self.store.watched(row)
         why = self.dlp.fallback.pop(vid, "")
@@ -455,6 +457,13 @@ class YoutubeModel:
             else:
                 page.history_failed("Could not open the earlier part of this broadcast.")
         return False
+
+    def reopen(self, page, quality: str) -> None:
+        """Play the same video again at another quality, from where you were."""
+        vid = page.item.video_id
+        self.store.set_quality(quality)
+        self._resume[vid] = max(0.0, page.position)
+        self.play(vid, then=page.load)
 
     def reopen_live(self, page) -> None:
         """Ask YouTube for a fresh address every time: reloading the old one can be refused (HTTP 403) and then nothing plays."""

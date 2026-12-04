@@ -8,6 +8,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from .livestream import open_stream
 from .subs import Subtitles
+from .ytextras import YtExtras
 
 HIDE_AFTER = 3          # seconds without the mouse moving before the controls go away
 
@@ -83,6 +84,8 @@ class PlayerPage(Adw.NavigationPage):
         overlay.add_overlay(self.picture)
         self.subs = Subtitles(self)
         overlay.add_overlay(self.subs.label)
+        self.extras = YtExtras(self)
+        overlay.add_overlay(self.extras.revealer)
         view.set_content(overlay)
 
         view.add_bottom_bar(self._build_controls())
@@ -161,6 +164,10 @@ class PlayerPage(Adw.NavigationPage):
         self.live_btn.connect("clicked", lambda *_: self.go_live(False))
         right.append(self.start_btn)
         right.append(self.live_btn)
+        right.append(self.extras.list_btn)
+        right.append(self.extras.info_btn)
+        right.append(self.extras.add_btn)
+        right.append(self.extras.quality)
         right.append(self.subs.button)
         right.append(icon_button("view-fullscreen-symbolic", "Fullscreen (F)", self.fullscreen))
         row.set_end_widget(right)
@@ -198,6 +205,7 @@ class PlayerPage(Adw.NavigationPage):
             self.media.clear()
         self.item, self._seeked = item, False
         self.subs.load(item)
+        self.extras.load(item)
         live = bool(getattr(item, "live", False))
         self.ytlive = bool(getattr(item, "ytlive", False))
         self.dvr, self.hist, self.starting_over = {}, False, False
@@ -450,6 +458,11 @@ class PlayerPage(Adw.NavigationPage):
         self.load(nxt)
         return True
 
+    def seek_to_seconds(self, t: float) -> None:
+        """A chapter or a time link in a description: jump there."""
+        if self.media is not None and self.media.is_prepared() and not self.ytlive:
+            self.media.seek(int(max(0.0, t) * 1_000_000))
+
     def fullscreen(self) -> None:
         self.win.set_fullscreened(not self.win.is_fullscreen())
 
@@ -518,12 +531,19 @@ class PlayerPage(Adw.NavigationPage):
             self.step(-1)
         elif k in ("f", "F"):
             self.fullscreen()
+        elif k in ("q", "Q") and self.extras.vid:
+            self.extras.toggle("list")
+        elif k in ("i", "I") and self.extras.vid:
+            self.extras.toggle("info")
         elif k in ("c", "C"):
             self.subs.toggle()
         elif k in ("m", "M"):
             self.mute.set_active(not self.mute.get_active())
         elif k == "Escape":
-            self.win.nav.pop()                                           # back to where it was opened (this also leaves fullscreen)
+            if self.extras.kind:
+                self.extras.show("")
+            else:
+                self.win.nav.pop()                                           # back to where it was opened (this also leaves fullscreen)
         else:
             return False
         self._wake()
