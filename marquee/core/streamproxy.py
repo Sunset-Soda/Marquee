@@ -252,6 +252,8 @@ class Dvr:
         deadline = time.monotonic() + 40
         while time.monotonic() < deadline and not self.stopped:
             ps = self.pieces()
+            if not ps and self.proc is not None and self.proc.poll() is not None:
+                return None                      # the recorder gave up before writing anything (see _serve_dvr)
             if ps:
                 live = ps[-1][2]
                 want = max(ps[0][1], live - max(0.0, back))
@@ -802,6 +804,19 @@ class _Handler(BaseHTTPRequestHandler):
             back = float(parse_qs(urlsplit(self.path).query).get("back", ["0"])[0])
         except ValueError:
             back = 0.0
+        if not head:
+            # Some ffmpeg builds (Fedora's, which has no H.264 decoder) cannot record the stream: they stop before the first piece.
+            # Rather than leave the player with nothing, play the stream as it comes, without pause and rewind.
+            dvr.start()
+            deadline = time.monotonic() + 40
+            while time.monotonic() < deadline and not dvr.stopped and not dvr.pieces():
+                if dvr.proc is None or dvr.proc.poll() is not None:
+                    break
+                time.sleep(0.25)
+            if not dvr.stopped and not dvr.pieces() and (dvr.proc is None or dvr.proc.poll() is not None):
+                print("[dvr] this ffmpeg cannot record the stream; playing it as it comes, without pause and rewind", file=sys.stderr, flush=True)
+                self._serve_retimed(head, dvr.source)
+                return
         self.send_response(200)
         self.send_header("Content-Type", "video/mp2t")
         self.send_header("Accept-Ranges", "none")

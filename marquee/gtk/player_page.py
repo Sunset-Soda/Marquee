@@ -311,7 +311,7 @@ class PlayerPage(Adw.NavigationPage):
         d = self.dvr
         show = self.hist or (self.dvr_on and d["live"] - d["oldest"] > 6)
         self.seek_row.set_visible(bool(show))
-        self.live_label.set_visible(not show and not self.item.dvr)
+        self.live_label.set_visible(not show and not self.dvr_on)
         if show:
             lo, hi = (0.0, max(1.0, self.hist_total)) if self.hist else (float(d["oldest"]), max(d["oldest"] + 1.0, d["live"]))
             at = self.hist_at if self.hist else min(hi, d["viewerStart"] + self.position)

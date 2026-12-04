@@ -21,8 +21,8 @@ def open_stream(url: str) -> Gio.InputStream:
                     if not data:
                         break
                     os.write(write_fd, data)
-        except OSError:
-            pass                                     # the player closed the pipe (stop, or another channel), or the channel went away
+        except Exception:
+            pass                                     # the player closed the pipe (stop, or another channel), or the stream went away or ended early
         finally:
             try:
                 os.close(write_fd)
