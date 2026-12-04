@@ -247,6 +247,35 @@ class Subtitles:
             self._open_local(it)
         dlg.open(self.win, None, done)
 
+    def _settings(self) -> None:
+        from .preferences import open_preferences
+        open_preferences(self.win, self.win.lib, "subtitles")
+
+    def download(self) -> None:
+        """Look for subtitles online now, whether or not the video already has some."""
+        it = self.win.lib.by_id(self.item_id)
+        if not it:
+            return
+        creds = opensubs.load_credentials()
+        if not creds.ready:
+            self.win.toast("Add an OpenSubtitles or Subdl API key in Subtitle Settings first.")
+            return
+        self.win.toast("Looking for subtitles…")
+        item_id = it.id
+
+        def work():
+            status, msg, _p = opensubs.fetch_for_item(self.win.lib, it, creds)
+            GLib.idle_add(self._downloaded, item_id, status, msg)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _downloaded(self, item_id: str, status: str, msg: str) -> bool:
+        self.win.toast(msg)
+        if status == "ok" and item_id == self.item_id:
+            it = self.win.lib.by_id(item_id)
+            if it:
+                self._open_local(it)
+        return False
+
     def _sync(self, track_id: str, manual: bool) -> None:
         it = self.win.lib.by_id(self.item_id)
         if not it or not self.timeline or not subsync.available():
@@ -380,6 +409,8 @@ class Subtitles:
                 item(self.note or "No subtitles found", lambda: None, enabled=False)
             box.append(Gtk.Separator(margin_top=4, margin_bottom=4))
             item("Add Subtitle File…", lambda: (self.popover.popdown(), self.add_file()))
+            item("Download Subtitles", lambda: (self.popover.popdown(), self.download()))
+            item("Subtitle Settings…", lambda: (self.popover.popdown(), self._settings()))
             item("Sync Subtitles to the Speech", lambda: (self.popover.popdown(), self._sync(self.sel, True)), enabled=bool(self.sel))
             auto = bool(self.win.lib.prefs.get("sub_autosync", True))
             item("Sync Downloaded Subtitles Automatically", lambda: self._set_autosync(not auto), checked=auto)

@@ -47,11 +47,14 @@ def _note(text: str) -> Gtk.Label:
     return label
 
 
-def open_preferences(win, lib) -> None:
+def open_preferences(win, lib, section: str = "") -> None:
     dlg = Adw.PreferencesWindow(transient_for=win, modal=True, title="Preferences", search_enabled=True)
     dlg.add(_general(win, lib))
     dlg.add(_youtube(lib))
-    dlg.add(_subtitles(lib))
+    subs = _subtitles(lib)
+    dlg.add(subs)
+    if section == "subtitles":
+        dlg.set_visible_page(subs)
     dlg.present()
 
 
