@@ -31,7 +31,10 @@ def _css() -> None:
         .tw-stage { background: black; }
         .tw-top { background: linear-gradient(to bottom, rgba(0,0,0,0.8), rgba(0,0,0,0)); padding: 8px; }
         .tw-top label { color: white; }
-        .tw-bar { background: rgba(20,20,24,0.88); padding: 8px 12px; }
+        .tw-bar { background: rgba(20,20,24,0.88); padding: 2px 10px; }
+        .tw-bar button { min-height: 24px; min-width: 24px; padding: 2px 8px; }
+        .tw-bar dropdown button { padding: 0 8px; }
+        .tw-bar scale { min-height: 20px; }
         .tw-bar label { color: white; }
         .tw-bar button { color: white; }
         .tw-white { color: white; }
@@ -466,42 +469,42 @@ class TwitchPage(Adw.Bin):
         top.append(self.w_height)
         ov.add_overlay(top)
 
-        bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.END, halign=Gtk.Align.FILL, css_classes=["tw-bar"])
+        bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.END, halign=Gtk.Align.FILL, css_classes=["tw-bar"])
         self.bar = bar
         self.note = Gtk.Label(xalign=0, wrap=True, opacity=0.85)
         bar.append(self.note)
-        # drag back through what has been kept
-        rew = Gtk.Box(spacing=12)
-        self.rew_row = rew
+        # one slim row: play, drag back through what has been kept, Live, picture size, volume
+        row = Gtk.Box(spacing=8)
+        self.play_btn = Gtk.Button(icon_name="media-playback-pause-symbolic", css_classes=["flat", "circular"])
+        self.play_btn.connect("clicked", lambda *_: self.toggle_play())
+        row.append(self.play_btn)
         self.rew_left = Gtk.Label(width_chars=6, xalign=0)
         self.rew = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
         self.rew.set_hexpand(True)
         self.rew.set_draw_value(False)
         self.rew.connect("change-value", self._rew_moved)
-        self.rew_right = Gtk.Label()
-        self.start_btn = Gtk.Button(label="⏮ From the start", tooltip_text="Go back to where this broadcast began, using the saved copy Twitch keeps of it")
+        self.rew_right = Gtk.Label(css_classes=["caption"])
+        self.start_btn = Gtk.Button(label="⏮ From the start", css_classes=["flat"], tooltip_text="Go back to where this broadcast began, using the saved copy Twitch keeps of it")
         self.start_btn.connect("clicked", self._from_start)
-        for w in (self.rew_left, self.rew, self.rew_right, self.start_btn):
-            rew.append(w)
-        bar.append(rew)
-        row = Gtk.Box(spacing=8)
-        self.play_btn = Gtk.Button(icon_name="media-playback-pause-symbolic", css_classes=["flat"])
-        self.play_btn.connect("clicked", lambda *_: self.toggle_play())
-        row.append(self.play_btn)
-        row.append(Gtk.Box(hexpand=True))
+        self.rew_parts = (self.rew_left, self.rew, self.rew_right)
+        for w in self.rew_parts:
+            row.append(w)
+        self.spacer = Gtk.Box(hexpand=True)
+        row.append(self.spacer)
+        row.append(self.start_btn)
         self.live_btn = Gtk.Button(label="● Live", tooltip_text="Jump back to the live broadcast")
         self.live_btn.connect("clicked", lambda *_: self.jump_live())
         row.append(self.live_btn)
         self.q_box = Gtk.DropDown(model=Gtk.StringList.new(["Best"]), valign=Gtk.Align.CENTER)
         self.q_box.connect("notify::selected", self._q_chosen)
         row.append(self.q_box)
-        self.mute_btn = Gtk.Button(icon_name="audio-volume-high-symbolic", css_classes=["flat"])
+        self.mute_btn = Gtk.Button(icon_name="audio-volume-high-symbolic", css_classes=["flat", "circular"])
         self.mute_btn.connect("clicked", lambda *_: self.toggle_mute())
         row.append(self.mute_btn)
         self.vol = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 0.05)
         self.vol.set_value(1.0)
         self.vol.set_draw_value(False)
-        self.vol.set_size_request(110, -1)
+        self.vol.set_size_request(90, -1)
         self.vol.connect("value-changed", self._vol_changed)
         row.append(self.vol)
         bar.append(row)
@@ -849,7 +852,9 @@ class TwitchPage(Adw.Bin):
         self.note.set_visible(bool(note))
         d = self.dvr
         show_rew = self.vod_mode or (d.get("alive") and d["live"] - d["oldest"] > 6)
-        self.rew_row.set_visible(bool(show_rew))
+        for w in self.rew_parts:
+            w.set_visible(bool(show_rew))
+        self.spacer.set_visible(not show_rew)
         if show_rew:
             to = self.slider_to
             self.rew.set_range(0, to)
