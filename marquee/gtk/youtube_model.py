@@ -369,7 +369,9 @@ class YoutubeModel:
                                    dur=0, live=False, ytlive=True, dvr=self.proxy.dvr_status(uri) is not None)
         return SimpleNamespace(id=f"yt:{vid}", video_id=vid, title=info["title"] or self.known.get(vid, {}).get("title", ""),
                                sub=info["channel"], path="", uri=self._address(info), pos=pos, resumable=pos > 10,
-                               exists=True, res=info.get("res", 360), dur=info.get("dur", 0))
+                               exists=True, res=info.get("res", 360), dur=info.get("dur", 0), channel=info["channel"],
+                               captions=info.get("captions", []), levels=info.get("levels", []), desc=info.get("desc", ""),
+                               chapters=info.get("chapters", []), views=info.get("views", 0), uploaded=info.get("uploaded", ""))
 
     # ---- live streams: the recording's state, going back to the beginning, starting again --------------------
     def dvr_status(self, item) -> dict:

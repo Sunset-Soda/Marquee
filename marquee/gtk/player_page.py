@@ -7,6 +7,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from .livestream import open_stream
+from .subs import Subtitles
 
 HIDE_AFTER = 3          # seconds without the mouse moving before the controls go away
 
@@ -80,6 +81,8 @@ class PlayerPage(Adw.NavigationPage):
         black.add_css_class("player-stage")
         overlay = Gtk.Overlay(child=black)
         overlay.add_overlay(self.picture)
+        self.subs = Subtitles(self)
+        overlay.add_overlay(self.subs.label)
         view.set_content(overlay)
 
         view.add_bottom_bar(self._build_controls())
@@ -158,6 +161,7 @@ class PlayerPage(Adw.NavigationPage):
         self.live_btn.connect("clicked", lambda *_: self.go_live(False))
         right.append(self.start_btn)
         right.append(self.live_btn)
+        right.append(self.subs.button)
         right.append(icon_button("view-fullscreen-symbolic", "Fullscreen (F)", self.fullscreen))
         row.set_end_widget(right)
         bar.append(row)
@@ -193,6 +197,7 @@ class PlayerPage(Adw.NavigationPage):
             self.media.set_playing(False)
             self.media.clear()
         self.item, self._seeked = item, False
+        self.subs.load(item)
         live = bool(getattr(item, "live", False))
         self.ytlive = bool(getattr(item, "ytlive", False))
         self.dvr, self.hist, self.starting_over = {}, False, False
@@ -492,22 +497,33 @@ class PlayerPage(Adw.NavigationPage):
 
     def _key(self, ctl, keyval, keycode, state) -> bool:
         k = Gdk.keyval_name(keyval)
+        live = bool(getattr(self.item, "live", False))                # a TV channel: Up and Down change channel, as in the Qt version
         if k in ("space", "k"):
             self.toggle()
-        elif k == "Left":
+        elif k == "Left" and not live:
             self.skip(-10)
-        elif k == "Right":
+        elif k == "Right" and not live:
             self.skip(10)
+        elif k in ("Up", "Page_Up") and live:
+            self.step(1)
+        elif k in ("Down", "Page_Down") and live:
+            self.step(-1)
         elif k == "Up":
             self.volume.set_value(min(1.0, self.volume.get_value() + 0.05))
         elif k == "Down":
             self.volume.set_value(max(0.0, self.volume.get_value() - 0.05))
+        elif k in ("n", "N"):
+            self.step(1)
+        elif k in ("p", "P"):
+            self.step(-1)
         elif k in ("f", "F"):
             self.fullscreen()
+        elif k in ("c", "C"):
+            self.subs.toggle()
         elif k in ("m", "M"):
             self.mute.set_active(not self.mute.get_active())
-        elif k == "Escape" and self.win.is_fullscreen():
-            self.win.set_fullscreened(False)
+        elif k == "Escape":
+            self.win.nav.pop()                                           # back to where it was opened (this also leaves fullscreen)
         else:
             return False
         self._wake()

@@ -3,6 +3,7 @@ Click a channel or programme to preview it; click the picture or double-click a 
 from __future__ import annotations
 
 import time
+from datetime import datetime, timedelta
 
 import gi
 gi.require_version("Gtk", "4.0")
@@ -158,7 +159,11 @@ class LivePage(Adw.Bin):
         self.search.connect("search-changed", self._search_changed)
         now = Gtk.Button(label="Now")
         now.connect("clicked", lambda *_: self.scroll_to_now())
-        for w in (self.drop, self.search, now):
+        tonight = Gtk.Button(label="Tonight 8 PM", css_classes=["flat"])
+        tonight.connect("clicked", lambda *_: self.scroll_to_tonight())
+        morning = Gtk.Button(label="Tomorrow morning", css_classes=["flat"])
+        morning.connect("clicked", lambda *_: self.scroll_to_tomorrow_morning())
+        for w in (self.drop, self.search, now, tonight, morning):
             row.append(w)
         return row
 
@@ -335,6 +340,19 @@ class LivePage(Adw.Bin):
         x = (time.time() - self.gstart) / 60 * PPM - 60
         self.hadj.set_value(max(0, x))
         return False
+
+    def scroll_to_time(self, t: float) -> None:
+        """The guide's left edge a little before `t`."""
+        self.hadj.set_value(max(0, (t - self.gstart) / 60 * PPM - PPM * 12))
+
+    def scroll_to_tonight(self) -> None:
+        d = datetime.now().replace(hour=20, minute=0, second=0, microsecond=0)
+        if d.timestamp() < time.time() + 1800:
+            d += timedelta(days=1)
+        self.scroll_to_time(d.timestamp())
+
+    def scroll_to_tomorrow_morning(self) -> None:
+        self.scroll_to_time((datetime.now().replace(hour=7, minute=0, second=0, microsecond=0) + timedelta(days=1)).timestamp())
 
     def _toggle_fav(self, cid: str) -> None:
         if not cid:
