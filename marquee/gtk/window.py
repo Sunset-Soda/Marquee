@@ -21,6 +21,9 @@ from .youtube_model import YoutubeModel
 from .youtube_page import YoutubePage
 from .shorts_model import ShortsModel
 from .shorts_page import ShortsPage
+from .pod_engine import PodEngine
+from .pod_model import PodcastsModel
+from .podcasts_page import PodcastsPage
 from .twitch_model import TwitchModel
 from .twitch_page import TwitchPage
 from .music import MusicEngine
@@ -85,10 +88,12 @@ class MainWindow(Adw.ApplicationWindow):
         self.ytm = YtmModel(self)
         self.shorts = ShortsModel(self)
         self.twitch = TwitchModel(self)
+        self.pods = PodcastsModel(self)
+        self.pod = PodEngine(self)                            # the episode that is playing, whatever page you are on
         self.music = MusicEngine(self)                        # the song that is playing, whatever page you are on
         self.torrents = TorrentModel(self)
         self.live = LiveModel(self)
-        self.connect("close-request", lambda *_: (self.yt.quit(), self.torrents.quit(), self.twitch_page.shutdown(), self.twitch.quit(), False)[4])
+        self.connect("close-request", lambda *_: (self.yt.quit(), self.torrents.quit(), self.twitch_page.shutdown(), self.twitch.quit(), self.pod.stop(), False)[5])
         self._actions()
         self.sections: dict[str, Gtk.Widget] = {}
 
@@ -127,6 +132,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.stack.add_named(self.ytm_page, "ytmusic")
         self.twitch_page = TwitchPage(self)
         self.stack.add_named(self.twitch_page, "twitch")
+        self.pod_page = PodcastsPage(self)
+        self.stack.add_named(self.pod_page, "podcasts")
         for sid, title, icon in ONLINE:
             if sid not in ("youtube", "torrents", "live", "ytmusic", "shorts", "twitch"):
                 self.stack.add_named(self._soon(title, icon), sid)
@@ -168,6 +175,7 @@ class MainWindow(Adw.ApplicationWindow):
         lst = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         lst.add_css_class("navigation-sidebar")
         lst.connect("row-selected", self._row_selected)
+        lst.connect("row-activated", self._row_activated)
         self._heading(lst, "Media")
         for k in KINDS:
             n = self.lib.count(k.id) if k.id != "podcast" else 0
@@ -220,7 +228,10 @@ class MainWindow(Adw.ApplicationWindow):
         if row is None:
             return
         sid = row.section_id
-        if sid in {k.id for k in KINDS}:
+        if sid == "podcast":                                     # the feeds page; the files on this computer are one button away
+            self.stack.set_visible_child_name("podcasts")
+            self.pod_page.opened()
+        elif sid in {k.id for k in KINDS}:
             self.library_page.show_collection(sid)
             self.stack.set_visible_child_name("library")
         else:
@@ -241,6 +252,15 @@ class MainWindow(Adw.ApplicationWindow):
                 self.live_page.stop_preview()
         if self.split.get_collapsed():
             self.split.set_show_content(True)
+
+    def _row_activated(self, lst, row) -> None:
+        """Pressing Podcasts again, from the files on this computer, comes back to the feeds."""
+        if row.section_id == "podcast" and self.stack.get_visible_child_name() != "podcasts":
+            self.stack.set_visible_child_name("podcasts")
+
+    def show_local_podcasts(self) -> None:
+        self.library_page.show_collection("podcast")
+        self.stack.set_visible_child_name("library")
 
     def _soon(self, title: str, icon: str) -> Gtk.Widget:
         page = Adw.StatusPage(title=title, description="This page comes in the next round of the GTK version.")
@@ -269,6 +289,11 @@ class MainWindow(Adw.ApplicationWindow):
                     self.twitch_page.toggle_play()
                 elif cmd == "pause":
                     self.twitch_page.pause()
+            elif self.pod.active and not self.music.active:
+                if cmd == "playpause":
+                    self.pod.toggle()
+                elif cmd == "pause":
+                    self.pod.pause()
             elif self.music.active:
                 self.music.command(cmd)
             return False
@@ -292,6 +317,7 @@ class MainWindow(Adw.ApplicationWindow):
     def _pushed(self, nav) -> None:
         if isinstance(nav.get_visible_page(), PlayerPage):      # a video's sound takes over from the music and from Shorts
             self.music.pause()
+            self.pod.pause()
             self.shorts_page.stop()
             self.twitch_page.pause()
 

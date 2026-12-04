@@ -197,6 +197,7 @@ class MusicEngine:
             self.media = None
 
     def play(self, track_id: str) -> None:
+        self.win.pod.pause()                             # music and podcast episodes never play together
         self._drop_media()
         self.current, self.loading, self.error = track_id, True, ""
         self.pq.play(track_id)

@@ -149,6 +149,7 @@ class ShortsPage(Adw.Bin):
     # ---- coming and going -------------------------------------------------------------------------------
     def opened(self) -> None:
         self.win.music.stop()                          # Shorts and the music player don't share the sound
+        self.win.pod.pause()
         if self.model.items:
             if self.media is None:
                 self.show(max(0, self.index))             # first time, or back from another page: this Short again

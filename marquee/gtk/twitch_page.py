@@ -514,6 +514,7 @@ class TwitchPage(Adw.Bin):
         self.vod_mode = self.starting_vod = False
         self._reset_watch()
         self.win.music.stop()                       # one sound at a time
+        self.win.pod.pause()
         self._drop_media()
         self.error_note = ""
         self.phase = "loading"
