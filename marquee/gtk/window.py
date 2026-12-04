@@ -21,6 +21,8 @@ from .youtube_model import YoutubeModel
 from .youtube_page import YoutubePage
 from .shorts_model import ShortsModel
 from .shorts_page import ShortsPage
+from .twitch_model import TwitchModel
+from .twitch_page import TwitchPage
 from .music import MusicEngine
 from .miniplayer import MiniPlayer
 from .ytmusic_model import YtmModel
@@ -82,10 +84,11 @@ class MainWindow(Adw.ApplicationWindow):
         self.mpris = Mpris(self.media_command)
         self.ytm = YtmModel(self)
         self.shorts = ShortsModel(self)
+        self.twitch = TwitchModel(self)
         self.music = MusicEngine(self)                        # the song that is playing, whatever page you are on
         self.torrents = TorrentModel(self)
         self.live = LiveModel(self)
-        self.connect("close-request", lambda *_: (self.yt.quit(), self.torrents.quit(), False)[2])
+        self.connect("close-request", lambda *_: (self.yt.quit(), self.torrents.quit(), self.twitch_page.shutdown(), self.twitch.quit(), False)[4])
         self._actions()
         self.sections: dict[str, Gtk.Widget] = {}
 
@@ -122,8 +125,10 @@ class MainWindow(Adw.ApplicationWindow):
         self.stack.add_named(self.shorts_page, "shorts")
         self.ytm_page = YtMusicPage(self)
         self.stack.add_named(self.ytm_page, "ytmusic")
+        self.twitch_page = TwitchPage(self)
+        self.stack.add_named(self.twitch_page, "twitch")
         for sid, title, icon in ONLINE:
-            if sid not in ("youtube", "torrents", "live", "ytmusic", "shorts"):
+            if sid not in ("youtube", "torrents", "live", "ytmusic", "shorts", "twitch"):
                 self.stack.add_named(self._soon(title, icon), sid)
 
         # Look for artwork that is missing, as the app opens (items already tried are skipped). Quietly: no toast.
@@ -228,6 +233,8 @@ class MainWindow(Adw.ApplicationWindow):
                 self.ytm_page.opened()
             elif sid == "shorts":
                 self.shorts_page.opened()
+            elif sid == "twitch":
+                self.twitch_page.opened()
             if sid != "shorts":
                 self.shorts_page.stop()
             if sid != "live":
@@ -257,7 +264,12 @@ class MainWindow(Adw.ApplicationWindow):
     def media_command(self, cmd: str) -> bool:
         p = self.player
         if p is None:
-            if self.music.active:
+            if self.twitch_page.phase == "playing" and not self.music.active:
+                if cmd == "playpause":
+                    self.twitch_page.toggle_play()
+                elif cmd == "pause":
+                    self.twitch_page.pause()
+            elif self.music.active:
                 self.music.command(cmd)
             return False
         m = p.media
@@ -281,6 +293,7 @@ class MainWindow(Adw.ApplicationWindow):
         if isinstance(nav.get_visible_page(), PlayerPage):      # a video's sound takes over from the music and from Shorts
             self.music.pause()
             self.shorts_page.stop()
+            self.twitch_page.pause()
 
     def open_now_playing(self) -> None:
         """The song that is playing, big, in the window's content area (the sidebar and the bar stay)."""
