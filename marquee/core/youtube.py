@@ -37,6 +37,7 @@ FORMAT = ("best[height<=720][protocol=https][vcodec!=none][acodec!=none]/best[he
 LIVE_FORMAT = "best[protocol=m3u8_native][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]/best"
 # Ways of asking YouTube, in the order tried: yt-dlp's own choice first, then clients that need no special token.
 CLIENTS = ["", "android_vr", "tv", "mweb", "ios", "web_safari"]
+MAX_REFUSED = 3                              # after this many refused addresses, hand the download to yt-dlp instead of trying every client
 # Separate picture and sound streams (what the website plays), joined by yt-dlp when the old single-file format is a stub.
 # Sorted by "res" (the shorter side of the picture), so a vertical video's 480 means 480 wide, not 480 tall.
 DASH_FORMAT = "bv*[vcodec^=avc1]+ba[ext=m4a]/bv*+ba/b"
@@ -878,10 +879,33 @@ class YtDlp:
             waited = True
             print(f"[youtube] {video_id}: refused; checking again for up to {self.retry_wait:g}s", file=sys.stderr, flush=True)
             return self._probe_again(probe, info)
+        def upgrade_arrived() -> dict | None:
+            """While no 360p address works, the bigger picture may finish downloading (it began before the first check). Once
+            it is whole, play it: there is no reason to keep hunting for a 360p stream to start with."""
+            if not (quick and first):
+                return None
+            if not self.dash_cached(video_id, quick["res"], float(first.get("dur") or 0)):
+                return None
+            try:
+                got = self.fetch_dash(video_id, first, quick["res"])       # the saved file: it is handed back at once
+            except RuntimeError:
+                return None
+            print(f"[youtube] {video_id}: the {quick['res']}p file is here; playing it without waiting for a 360p stream",
+                  file=sys.stderr, flush=True)
+            return got
+
         # Without your login first: some clients (android_vr) work best anonymously and stop working when cookies are sent.
         # Then, if you chose a browser, the same clients again with its login.
+        refused = 0                                 # addresses turned away so far (403, or a few hundred KB instead of the video)
         for with_login in ([False, True] if self.browser else [False]):
+            if refused >= MAX_REFUSED and meta is not None:
+                break
             for client in (clients or CLIENTS):
+                done = upgrade_arrived()
+                if done:
+                    return done
+                if refused >= MAX_REFUSED and meta is not None:
+                    break                           # YouTube is turning this connection away: stop asking, let yt-dlp fetch it
                 try:
                     if client == "" and not with_login:
                         if first_err:
@@ -913,6 +937,12 @@ class YtDlp:
                         info = dict(info, upgrade=quick)       # a copy: `quick["meta"]` must not carry the upgrade itself
                     return info
                 print(f"[youtube] {video_id}: client={self._client or 'default'} address refused", file=sys.stderr, flush=True)
+                refused += 1
+                if refused == MAX_REFUSED:
+                    print(f"[youtube] {video_id}: {refused} addresses refused; not trying the other clients", file=sys.stderr, flush=True)
+        done = upgrade_arrived()
+        if done:
+            return done
         if meta is not None:
             # Marquee itself is turned away, but yt-dlp usually is not: let it fetch the file while the player reads it.
             print(f"[youtube] {video_id}: asking yt-dlp to fetch it instead", file=sys.stderr, flush=True)

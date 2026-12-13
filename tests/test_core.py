@@ -1581,6 +1581,30 @@ class YoutubeQualityTests(unittest.TestCase):
                 self.assertTrue(again["file"].endswith("-720p.mp4"))       # saved already: no waiting, no upgrade
                 self.assertNotIn("upgrade", again)
 
+    def test_the_bigger_file_is_played_as_soon_as_it_arrives_while_no_360p_address_works(self):
+        import json as _json
+        d = {"id": "abcdefghijk", "title": "T", "duration": 100, "url": "https://x.test/v", "format_id": "18", "ext": "mp4",
+             "protocol": "https", "height": 360, "width": 640,
+             "formats": [{"vcodec": "none", "acodec": "mp4a", "ext": "m4a", "protocol": "https", "filesize": 1_000_000},
+                         {"vcodec": "avc1", "acodec": "none", "width": 1280, "height": 720, "protocol": "https", "filesize": 20_000_000}]}
+        calls = []
+        with tempfile.TemporaryDirectory() as tmp:
+            from unittest import mock
+            with mock.patch.object(youtube, "cache_dir", return_value=Path(tmp)), mock.patch.object(youtube, "mp4_whole", return_value=True), \
+                    mock.patch.object(youtube, "video_height", return_value=720):
+                dl = youtube.YtDlp(exe="yt-dlp", runner=lambda a: calls.append(a) or _json.dumps(d))
+                dl.retry_wait = 0
+
+                def refuse(info):                                  # the 360p address is refused, and meanwhile the 720p download finishes
+                    folder = Path(tmp) / "youtube"
+                    folder.mkdir(exist_ok=True)
+                    (folder / "abcdefghijk-720p.mp4").write_bytes(b"x" * 2_000_000)
+                    return False
+                got = dl.resolve("abcdefghijk", probe=refuse, quality="720", fast=True)
+                self.assertTrue(got["file"].endswith("-720p.mp4"))
+                self.assertNotIn("upgrade", got)
+                self.assertEqual(len(calls), 1)                    # one lookup: no other client was tried, and no yt-dlp fetch
+
     def test_size_still_chosen_when_only_the_login_way_works(self):
         """The default lookup found nothing; the one with the browser login did. The size must still be chosen from that one."""
         import json as _json
