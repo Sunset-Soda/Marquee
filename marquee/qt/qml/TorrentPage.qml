@@ -70,14 +70,16 @@ Kirigami.Page {
                 Layout.fillWidth: true
                 visible: torrents.phase !== "choose"
                 indeterminate: torrents.phase === "metadata"
-                value: torrents.info.progress || 0
+                value: (torrents.phase === "buffering" ? torrents.info.start : torrents.info.progress) || 0
             }
             QQC2.Label {
                 Layout.fillWidth: true
                 opacity: 0.8
                 text: torrents.phase === "metadata" ? "Finding people who share it…"
-                      : (torrents.phase === "buffering" ? "Getting the start of the video…  " : "") +
-                        pg.speed(torrents.info.down || 0) + "  ·  " + (torrents.info.peers || 0) + " peers"
+                      : (torrents.phase === "buffering" ? "Getting the start of the video (" + Math.round((torrents.info.start || 0) * 100) + "%)…  " : "") +
+                        pg.speed(torrents.info.down || 0) + "  ·  " + (torrents.info.peers || 0) + " peers" +
+                        (torrents.phase === "buffering" && (torrents.info.down || 0) < 50000
+                         ? "  ·  Very few people share this, so it may take a long time or never start" : "")
             }
 
             // every video in the torrent: click one and only that one downloads

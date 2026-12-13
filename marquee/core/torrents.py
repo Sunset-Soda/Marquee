@@ -127,6 +127,15 @@ class Selection:
             return all(self.t.h.have_piece(p) for p in range(c, d + 1))
         return True
 
+    def start_progress(self) -> float:
+        """0 to 1: how much of what must arrive before the player opens (the start, and the end where the format needs it) is here."""
+        a, b = self._pieces(0, min(self.size, HEAD_BYTES))
+        wanted = list(range(a, b + 1))
+        if self.needs_tail():
+            c, d = self._pieces(max(0, self.size - TAIL_BYTES), min(self.size, TAIL_BYTES))
+            wanted += [p for p in range(c, d + 1) if p > b]
+        return sum(1 for p in wanted if self.t.h.have_piece(p)) / max(1, len(wanted))
+
     def missing(self) -> str:
         """Which of the pieces needed to open the player have not arrived (for the log)."""
         a, b = self._pieces(0, min(self.size, HEAD_BYTES))

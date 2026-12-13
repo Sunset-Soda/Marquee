@@ -107,7 +107,7 @@ class TorrentController(QObject):
                     last = time.time()
                     sel = t.current
                     ok = bool(sel and sel.buffered())
-                    self._tick.emit(token, dict(t.status(), buffered=ok, sel=sel.index if sel else -1))
+                    self._tick.emit(token, dict(t.status(), buffered=ok, sel=sel.index if sel else -1, start=sel.start_progress() if sel else 0.0))
                     if sel and not ok and self._phase == "buffering":
                         _log(f"getting the start and end of {sel.name.rsplit('/', 1)[-1]}: {sel.missing()}")
                 time.sleep(0.2)
@@ -188,7 +188,7 @@ class TorrentController(QObject):
             return
         t = self._engine.current
         self._info = {"peers": st.get("peers", 0), "down": st.get("down", 0.0), "progress": st.get("progress", 0.0),
-                      "state": st.get("state", "")}
+                      "start": st.get("start", 0.0), "state": st.get("state", "")}
         if st.get("buffered") and self._phase == "buffering" and t and t.current and t.current.index == st.get("sel") \
                 and not self._opened:
             self._opened = True

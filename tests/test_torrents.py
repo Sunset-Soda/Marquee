@@ -98,6 +98,16 @@ class TorrentTests(unittest.TestCase):
         h.have.update({17, 18, 19})                       # the last 2 MiB
         self.assertTrue(sel.buffered())
 
+    def test_start_progress_counts_only_what_must_arrive_before_opening(self):
+        t, h, _ = make([("movie.mkv", 20_000_000)], pl=1_000_000)
+        t.wait_metadata(1)
+        sel = t.select(0)
+        self.assertEqual(sel.start_progress(), 0.0)
+        h.have.update(range(0, 3))                        # 3 of the 9 pieces of the start (an mkv needs no end)
+        self.assertAlmostEqual(sel.start_progress(), 3 / 9)
+        h.have.update(range(0, 9))
+        self.assertEqual(sel.start_progress(), 1.0)
+
     def test_an_mkv_opens_without_its_end(self):
         t, h, _ = make([("movie.mkv", 20_000_000)], pl=1_000_000)
         t.wait_metadata(1)
