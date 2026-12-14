@@ -238,7 +238,27 @@ class Library:
                 s = Show(**{k: v for k, v in d.items() if k in show_fields})
                 self.shows[s.key] = s
         self._backfill_shows()
+        self.drop_duplicate_paths()
         return self
+
+    def drop_duplicate_paths(self) -> int:
+        """Libraries made while two adds raced hold the same file twice. Keep the copy you have used most (watched,
+        rated, favourite), drop the rest. Returns how many were dropped."""
+        best: dict[str, Item] = {}
+        for it in self.items:
+            if not it.path:
+                continue
+            cur = best.get(it.path)
+            score = lambda i: (i.fav, i.rating, i.played, i.pos)
+            if cur is None or score(it) > score(cur):
+                best[it.path] = it
+        keep = {id(i) for i in best.values()}
+        kept = [i for i in self.items if not i.path or id(i) in keep]
+        gone = len(self.items) - len(kept)
+        if gone:
+            self.items = kept
+            self.save()
+        return gone
 
     def repair_episode_numbers(self) -> int:
         """Once: an earlier version read "103 - Title" in a Season 1 folder as episode 103. Read those again with the
@@ -602,6 +622,12 @@ class Library:
                                 pass
                             break
         with self._lock:
+            # Another add may have finished while this one was probing (a folder dropped twice, a drop during a
+            # scan): look again at commit time so the same file never lands in the library twice.
+            have = {i.path for i in self.items}
+            fresh = [i for i in new if i.path not in have]
+            skipped += len(new) - len(fresh)
+            new = fresh
             self.items.extend(new)
         self.share_album_covers()
         if new:

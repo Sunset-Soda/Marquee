@@ -146,6 +146,36 @@ class LibraryTests(unittest.TestCase):
         loaded = library.Library().load()
         self.assertEqual(sorted(i.kind for i in loaded.items), ["movie", "music", "show"])
 
+    def test_two_adds_at_once_do_not_double_the_files(self):
+        import threading
+        lib = library.Library()
+        real = lib._probe
+        gate = threading.Barrier(2)
+
+        def slow(path):                        # both adds have looked at the library before either has finished
+            try:
+                gate.wait(timeout=2)
+            except threading.BrokenBarrierError:
+                pass
+            return real(path)
+        lib._probe = slow
+        ts = [threading.Thread(target=lib.add_paths, args=([self.media],)) for _ in range(2)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(sorted(i.kind for i in lib.items), ["movie", "music", "show"])
+
+    def test_a_library_saved_with_doubles_loses_the_extra_copies_on_load(self):
+        lib = library.Library()
+        lib.add_paths([self.media], probe=False)
+        show = next(i for i in lib.items if i.kind == "show")
+        twin = library.Item(**{**vars(show), "id": "twin", "played": 5.0, "pos": 30.0})
+        lib.items.append(twin)
+        lib.save()
+        loaded = library.Library().load()
+        shows = [i for i in loaded.items if i.kind == "show"]
+        self.assertEqual([i.id for i in shows], ["twin"])           # the one that was watched is kept
+        self.assertEqual(len(loaded.items), 3)
+
     def test_removed_kinds_move_to_the_nearest_kind(self):
         lib = library.Library()
         lib.add_paths([self.media], probe=False)
